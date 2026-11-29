@@ -3,7 +3,7 @@
 // 结束与放弃采用底部并排双长按防误触设计（支持读屏双击确认），节省纵向可视高度。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { usePreventRemove } from '@react-navigation/native'
 import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -20,7 +20,7 @@ import { formatDuration } from '../core/math'
 import type { FusionSnapshot } from '../core/fusion-engine'
 import { useFusionWorkout } from '../hooks/useFusionWorkout'
 import type { RootStackScreen } from '../navigation/types'
-import { isLargeText, isMotionRing, sport, typography, useTheme, useWorkoutPalette, WorkoutPalette } from '../theme'
+import { isMotionRing, sport, typography, useTheme, useWorkoutPalette, WorkoutPalette } from '../theme'
 import { MotionRingArc } from '../components/motion-ring-graphics'
 import { useReduceMotion } from '../components/ui'
 
@@ -77,14 +77,14 @@ export function WorkoutContent({
   const insets = useSafeAreaInsets()
   const { width, height, fontScale } = useWindowDimensions()
   const compact = width < 360 || height / fontScale < 740
-  const stackExitButtons = width < 370 || isLargeText(fontScale)
+  const stackExitButtons = width < 348 || fontScale >= 1.2
   const { snapshot, status } = session
   const finishingRef = useRef(false)
   const sessionRef = useRef(session)
   sessionRef.current = session
   const [showExitHint, setShowExitHint] = useState(false)
   const [leavingAction, setLeavingAction] = useState<'save' | 'discard'>('save')
-  const [exitTarget, setExitTarget] = useState<{ id?: string } | null>(null)
+  const [exitTarget, setExitTarget] = useState<{ id?: string; home?: true } | null>(null)
 
   usePreventRemove(
     exitTarget === null && (status === 'running' || status === 'finishing' || status === 'save_failed'),
@@ -96,6 +96,7 @@ export function WorkoutContent({
   useEffect(() => {
     if (!exitTarget) return
     if (exitTarget.id) navigation.replace('WorkoutResult', { id: exitTarget.id, fresh: true })
+    else if (exitTarget.home) navigation.popTo('Main', { screen: 'Train' })
     else navigation.goBack()
   }, [exitTarget, navigation])
 
@@ -140,10 +141,14 @@ export function WorkoutContent({
     setShowExitHint(true)
   }
 
+  if (status === 'done' || exitTarget !== null) {
+    return <View style={styles.root}><StatusBar style={P.isDark ? 'light' : 'dark'} /></View>
+  }
+
   if (status === 'finishing' || status === 'save_failed') {
     const retainedMessage = session.canSaveLater
       ? '本次训练仍保留在本机，请重试保存。'
-      : '轮次仍在当前页面，请重试保存后再退出。'
+      : '轮次仍在当前页面，退出后不保证能恢复。'
     return (
       <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <StatusBar style={P.isDark ? 'light' : 'dark'} />
@@ -195,7 +200,7 @@ export function WorkoutContent({
                 <Text accessibilityLiveRegion="polite" style={styles.exitHint}>
                   {session.canSaveLater
                     ? '请使用下方按钮重试保存，或稍后再存。'
-                    : '请先重试保存，轮次仍保留在当前页面。'}
+                    : '可重试保存，或确认放弃未保存的数据后返回首页。'}
                 </Text>
               ) : null}
               {session.error && session.error !== retainedMessage ? (
@@ -233,6 +238,11 @@ export function WorkoutContent({
                   {leavingAction === 'discard' ? '保存成绩' : '重试保存'}
                 </Text>
               </Pressable>
+              {leavingAction === 'discard' ? (
+                <Pressable accessibilityRole="button" style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]} onPress={() => void discard()}>
+                  <Text style={[styles.ghostText, { color: P.danger }]}>重试放弃</Text>
+                </Pressable>
+              ) : null}
               {session.canSaveLater ? (
                 <Pressable
                   accessibilityRole="button"
@@ -241,7 +251,22 @@ export function WorkoutContent({
                 >
                   <Text style={styles.ghostText}>稍后再存 · 返回首页</Text>
                 </Pressable>
-              ) : null}
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]}
+                  onPress={() => Alert.alert('放弃未保存数据？', '退出后，尚未写入本机的轮次将丢失。', [
+                    { text: '继续保留', style: 'cancel' },
+                    { text: '放弃并返回首页', style: 'destructive', onPress: () => {
+                      if (finishingRef.current) return
+                      sessionRef.current.abandonUnsaved()
+                      setExitTarget({ home: true })
+                    } },
+                  ])}
+                >
+                  <Text style={[styles.ghostText, { color: P.danger, textAlign: 'center' }]}>放弃未保存数据并返回首页</Text>
+                </Pressable>
+              )}
               <Text style={[styles.errorText, { marginTop: 8 }]}>重试不会重复计入成绩。</Text>
             </>
           ) : null}
@@ -312,7 +337,7 @@ export function WorkoutContent({
   }
 
   const showManualNext = phase === 'calibration_top' || (phase === 'climbing' && snapshot.baro !== 'ok')
-  const readoutSize = compact ? 104 : 128
+  const readoutSize = calibrating ? (compact ? 76 : 84) : compact ? 104 : 128
   const climbingMinutes = (snapshot.ascentMs ?? snapshot.activeMs) / 60000
   const frequency = climbingMinutes > 0 ? snapshot.totalFloors / climbingMinutes : 0
   const ascent = snapshot.ascentM ?? snapshot.totalFloors * 3
@@ -341,19 +366,20 @@ export function WorkoutContent({
 
       <View style={styles.topRow}>
         <View style={{ flex: 1 }}>
-          <PhaseStatusBar tone={snapshot.status.tone} text={snapshot.status.text} extra={baroLabel(snapshot.baro)} />
+          <PhaseStatusBar tone={snapshot.status.tone} text={snapshot.status.text} extra={baroLabel(snapshot.baro)} compact={calibrating} />
         </View>
       </View>
       {session.warning ? <Text style={styles.warning} numberOfLines={2}>{session.warning}</Text> : null}
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={[styles.liveContent, { gap: compact ? 10 : 14 }]}
+        contentContainerStyle={[styles.liveContent, { gap: calibrating ? 8 : compact ? 10 : 14 }]}
         showsVerticalScrollIndicator={false}
       >
         <View
           style={[
             styles.hero,
+            calibrating && { paddingHorizontal: 16, paddingVertical: 10 },
             motionRing && {
               borderColor: theme.glass.stroke,
               borderTopColor: theme.glass.highlight,
@@ -372,7 +398,8 @@ export function WorkoutContent({
                 currentFloor={snapshot.currentFloor}
                 topFloor={topFloor}
                 estimated={snapshot.estimated && phase === 'climbing'}
-                compact={compact}
+                compact={compact || calibrating}
+                calibration={calibrating}
               />
             )}
           </View>
@@ -403,21 +430,21 @@ export function WorkoutContent({
         </View>
 
         {calibrating ? (
-          <View style={[styles.calArea, compact && { gap: 8 }]}>
+          <View style={[styles.calArea, { gap: 8 }]}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`到了一层，记为 ${nextFloor} 楼`}
               onPress={session.markFloor}
               style={({ pressed }) => [
                 styles.bigButton,
-                { minHeight: compact ? 64 : 74 },
+                { minHeight: 56, paddingVertical: 6 },
                 pressed && styles.bigButtonPressed,
               ]}
             >
-              <Text style={[styles.bigButtonText, compact && { fontSize: 22 }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.bigButtonText, { fontSize: 22 }]} numberOfLines={1} adjustsFontSizeToFit>
                 到了一层
               </Text>
-              <Text style={[styles.bigButtonSub, compact && { fontSize: 12, marginTop: 2 }]}>记为 {nextFloor} 楼</Text>
+              <Text style={[styles.bigButtonSub, { fontSize: 13, marginTop: 0 }]}>记为 {nextFloor} 楼</Text>
             </Pressable>
             <View style={styles.calRow}>
               <Pressable
@@ -476,7 +503,7 @@ export function WorkoutContent({
         {session.coach ? (
           <View style={styles.coachCard}>
             <Text style={styles.coachTitle}>{courseById(session.coach.courseId)?.name ?? '教练课程'}</Text>
-            <Text accessibilityLiveRegion="polite" style={styles.coachProgress}>
+            <Text style={styles.coachProgress}>
               本次有效上爬 {(snapshot.activeMs / 60000).toFixed(1)} 分钟 · 安排 {session.coach.targetMinutes} 分钟
             </Text>
             <Text style={styles.coachHint}>按自己的节奏分段完成，返回后充分恢复。结束并保存后计入课程，可分次累计。</Text>
@@ -484,7 +511,7 @@ export function WorkoutContent({
         ) : null}
 
         <View>
-          <View style={styles.liveMetrics}>
+          <View style={[styles.liveMetrics, calibrating && { gap: 8 }]}>
             {metrics.map(metric => (
               <View
                 key={metric.label}
@@ -498,7 +525,7 @@ export function WorkoutContent({
                     borderColor: theme.glass.stroke,
                     borderTopColor: theme.glass.highlight,
                   },
-                  compact && { minHeight: 64, paddingVertical: 8 },
+                  (compact || calibrating) && { minHeight: calibrating ? 54 : 64, paddingVertical: calibrating ? 4 : 8 },
                 ]}
                 accessible
                 accessibilityLabel={`${metric.label} ${metric.value} ${metric.unit}`}
@@ -542,9 +569,9 @@ export function WorkoutContent({
         ) : null}
       </ScrollView>
 
-      <View style={styles.stats}>
-        <MiniStat label="整次用时" value={formatDuration(snapshot.elapsedMs)} compact={compact} />
-        <MiniStat label="累计层数" value={`${snapshot.totalFloors} 层`} accent compact={compact} divider />
+      <View style={[styles.stats, calibrating && { paddingVertical: 6 }]}>
+        <MiniStat label="整次用时" value={formatDuration(snapshot.elapsedMs)} compact={compact || calibrating} />
+        <MiniStat label="累计层数" value={`${snapshot.totalFloors} 层`} accent compact={compact || calibrating} divider />
       </View>
 
       <View style={styles.exitActions}>

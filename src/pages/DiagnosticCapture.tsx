@@ -12,8 +12,9 @@ import {
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { usePreventRemove } from '@react-navigation/native'
 
-import { UIIcon, resolveUIIconName } from '../components/ui-icon'
+import { UIIcon } from '../components/ui-icon'
 import { FlowSheet } from '../components/flow-sheet'
 import { formatDuration } from '../core/math'
 import { Header } from '../components/Header'
@@ -43,7 +44,7 @@ import {
   sensorStartErrorMessage,
 } from '../services/sensor'
 import { listRoutes } from '../services/storage'
-import { Theme, typography, useTheme, useThemeStyles } from '../theme'
+import { Theme, sport, typography, useTheme, useThemeStyles } from '../theme'
 import { GlassBackdrop, getGlassSurfaceStyle } from '../components/glass-material'
 
 const ACTIVITY_OPTIONS: Array<{
@@ -62,7 +63,8 @@ const ACTIVITY_OPTIONS: Array<{
 
 export default function DiagnosticCaptureScreen({
   navigation,
-}: RootStackScreen<'DiagnosticCapture'>) {
+  exportBundle = exportDiagnosticBundle,
+}: RootStackScreen<'DiagnosticCapture'> & { exportBundle?: typeof exportDiagnosticBundle }) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const styles = useThemeStyles(makeStyles)
@@ -71,6 +73,8 @@ export default function DiagnosticCaptureScreen({
   const gapsRef = useRef<DiagnosticGap[]>([])
   const sampleCountRef = useRef(0)
   const renderAtRef = useRef(0)
+  const operationRef = useRef<'start' | 'export' | 'leave' | null>(null)
+  const pendingBundleRef = useRef<DiagnosticBundle | null>(null)
 
   const [configOpen, setConfigOpen] = useState(false)
   const [routes, setRoutes] = useState<RouteTemplate[]>([])
@@ -79,7 +83,9 @@ export default function DiagnosticCaptureScreen({
     useState<DiagnosticActivity>('climb_up')
   const [carryMode, setCarryMode] = useState<CarryMode>('pocket')
   const [recording, setRecording] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [hasPendingBundle, setHasPendingBundle] = useState(false)
   const [startedAt, setStartedAt] = useState(0)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [sampleCount, setSampleCount] = useState(0)
@@ -89,6 +95,8 @@ export default function DiagnosticCaptureScreen({
   const [sensorSignal, setSensorSignal] =
     useState<SensorStatus['signal']>('waiting')
   const [message, setMessage] = useState('')
+  const [messageIsError, setMessageIsError] = useState(false)
+  const [validationMessage, setValidationMessage] = useState('')
   const [deviceCohortId, setDeviceCohortId] = useState('android-a')
   // 化名与品牌是数据集要求的采集元数据（门禁按条目校验，缺失即 fail closed）。
   // 只允许化名代码：不写姓名/手机号/邮箱。
@@ -100,10 +108,16 @@ export default function DiagnosticCaptureScreen({
     [routeId, routes],
   )
   const isNegative = activity !== 'climb_up'
+  const configLocked = recording || starting || exporting || hasPendingBundle
+  usePreventRemove(starting || exporting, () => {
+    setMessage(starting ? '正在启动采集，请稍等。' : '正在导出本次采集，请稍等。')
+  })
 
   useEffect(() => {
+    let live = true
     listRoutes()
       .then((items) => {
+        if (!live) return
         const usable = items.filter((route) => route.segments.length > 0)
         setRoutes(usable)
         if (usable[0]) {
@@ -112,7 +126,12 @@ export default function DiagnosticCaptureScreen({
           setMarkedFloor(usable[0].startFloor)
         }
       })
-      .catch(() => setMessage('路线读取失败'))
+      .catch(() => {
+        if (!live) return
+        setMessageIsError(true)
+        setMessage('路线读取失败')
+      })
+    return () => { live = false }
   }, [])
 
   useEffect(() => {
@@ -129,27 +148,33 @@ export default function DiagnosticCaptureScreen({
     [],
   )
 
-  useEffect(() => {
-    if (!recording) return
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        requestLeave()
-        return true
-      },
-    )
-    return () => subscription.remove()
-  }, [recording])
-
   const chooseRoute = (route: RouteTemplate) => {
-    if (recording) return
+    if (configLocked || operationRef.current) return
     setRouteId(route.id)
     setCarryMode(route.carryMode)
     setMarkedFloor(route.startFloor)
   }
 
   const startCapture = async () => {
-    if (!selectedRoute || recording) return
+    if (!selectedRoute || configLocked || operationRef.current) return
+    const participant = participantId.trim()
+    const brand = deviceBrand.trim().toLowerCase()
+    const invalid = !isValidParticipantId(participant)
+      ? '采集者化名只可使用字母数字、下划线与连字符，须含字母，最多 32 字符。'
+      : !isValidDeviceBrand(brand)
+        ? '请先填写设备品牌，例如 xiaomi 或 samsung。只使用小写字母数字与连字符。'
+        : ''
+    if (invalid) {
+      setValidationMessage(invalid)
+      setMessageIsError(true)
+      setMessage(invalid)
+      setConfigOpen(true)
+      return
+    }
+    operationRef.current = 'start'
+    setStarting(true)
+    setValidationMessage('')
+    setMessageIsError(false)
     const captureStartedAt = Date.now()
     annotationsRef.current = []
     gapsRef.current = []
@@ -184,12 +209,17 @@ export default function DiagnosticCaptureScreen({
       setMessage('正在本地采集。请按真实动作完成本次样本。')
     } catch (error) {
       recorderRef.current = undefined
+      await recorder.stop().catch(() => undefined)
+      setMessageIsError(true)
       setMessage(sensorStartErrorMessage(error))
+    } finally {
+      operationRef.current = null
+      setStarting(false)
     }
   }
 
   const markFloor = () => {
-    if (!recording || !selectedRoute || isNegative) return
+    if (!recording || !selectedRoute || isNegative || operationRef.current) return
     const next = markedFloor + 1
     setMarkedFloor(next)
     annotationsRef.current.push({
@@ -200,7 +230,7 @@ export default function DiagnosticCaptureScreen({
   }
 
   const markTurn = () => {
-    if (!recording) return
+    if (!recording || operationRef.current) return
     setTurnCount((count) => count + 1)
     annotationsRef.current.push({
       type: 'turn',
@@ -208,15 +238,47 @@ export default function DiagnosticCaptureScreen({
     })
   }
 
+  const exportPendingBundle = async (bundle: DiagnosticBundle) => {
+    const result = await exportBundle(sanitizeDiagnosticBundleForExport(bundle))
+    if (result.shared) {
+      pendingBundleRef.current = null
+      setHasPendingBundle(false)
+    }
+    setMessage(result.message)
+  }
+
+  const reportExportFailure = (error: unknown) => {
+    setMessageIsError(true)
+    setMessage(`诊断包生成失败，${pendingBundleRef.current ? '样本仍保留，可重试导出' : '请重试结束采集'}：${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  const retryExport = async () => {
+    const bundle = pendingBundleRef.current
+    if (!bundle || operationRef.current) return
+    operationRef.current = 'export'
+    setExporting(true)
+    setMessageIsError(false)
+    setMessage('正在重新导出本次采集…')
+    try {
+      await exportPendingBundle(bundle)
+    } catch (error) {
+      reportExportFailure(error)
+    } finally {
+      operationRef.current = null
+      setExporting(false)
+    }
+  }
+
   const finishCapture = async () => {
-    if (!recording || !selectedRoute || !recorderRef.current || exporting) return
+    if (!recording || !selectedRoute || !recorderRef.current || operationRef.current) return
+    operationRef.current = 'export'
     setRecording(false)
     setExporting(true)
+    setMessageIsError(false)
     setMessage('正在整理本地诊断包…')
     try {
       const recorder = recorderRef.current
       const samples = await recorder.stop()
-      recorderRef.current = undefined
       const endedAt = Date.now()
       const durationMs = Math.max(0, endedAt - startedAt)
       const normalizedSamples = normalizeDiagnosticSamples(samples, startedAt)
@@ -227,20 +289,6 @@ export default function DiagnosticCaptureScreen({
       )
       const participant = participantId.trim()
       const brand = deviceBrand.trim().toLowerCase()
-      if (!isValidParticipantId(participant)) {
-        setMessage(
-          '采集者化名不合法：只允许字母数字/下划线/连字符（≤32 字符）且至少含一个字母；不要填写姓名、手机号或邮箱。',
-        )
-        setExporting(false)
-        return
-      }
-      if (!isValidDeviceBrand(brand)) {
-        setMessage(
-          '设备品牌不合法：只允许小写字母数字与连字符（例如 xiaomi、samsung、oneplus）。',
-        )
-        setExporting(false)
-        return
-      }
       const markedInvalid = await new Promise<boolean>((resolve) => {
         Alert.alert(
           '确认样本真值',
@@ -298,36 +346,46 @@ export default function DiagnosticCaptureScreen({
           ? [...quality.invalidReasons, 'marked_invalid_by_tester']
           : quality.invalidReasons,
       }
-      const result = await exportDiagnosticBundle(
-        sanitizeDiagnosticBundleForExport(bundle),
-      )
+      pendingBundleRef.current = bundle
+      setHasPendingBundle(true)
+      recorderRef.current = undefined
       setSampleCount(samples.length)
       setElapsedMs(durationMs)
-      setMessage(result.message)
+      await exportPendingBundle(bundle)
     } catch (error) {
-      setMessage(
-        `诊断包生成失败：${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      )
+      if (recorderRef.current) setRecording(true)
+      reportExportFailure(error)
     } finally {
+      operationRef.current = null
       setExporting(false)
     }
   }
 
   const requestLeave = () => {
-    if (!recording) {
+    if (operationRef.current) {
+      if (operationRef.current !== 'leave') {
+        setMessageIsError(false)
+        setMessage(operationRef.current === 'export' ? '正在导出本次采集，请稍等。' : '正在启动采集，请稍等。')
+      }
+      return
+    }
+    if (!recording && !pendingBundleRef.current) {
       navigation.goBack()
       return
     }
-    Alert.alert('正在采集', '退出会丢弃本次尚未导出的诊断数据。', [
-      { text: '继续采集', style: 'cancel' },
+    Alert.alert(recording ? '正在采集' : '离开本次采集？', recording
+      ? '退出会丢弃本次尚未导出的诊断数据。'
+      : '退出后无法在此页重试导出。已经保存的文件不受影响。', [
+      { text: recording ? '继续采集' : '留下并重试', style: 'cancel' },
       {
         text: '丢弃并退出',
         style: 'destructive',
         onPress: async () => {
+          if (operationRef.current) return
+          operationRef.current = 'leave'
           await recorderRef.current?.stop().catch(() => undefined)
           recorderRef.current = undefined
+          pendingBundleRef.current = null
           setRecording(false)
           navigation.goBack()
         },
@@ -335,11 +393,20 @@ export default function DiagnosticCaptureScreen({
     ])
   }
 
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!recording && !operationRef.current && !pendingBundleRef.current) return false
+      requestLeave()
+      return true
+    })
+    return () => subscription.remove()
+  })
+
   return (
     <View style={styles.page}>
       <GlassBackdrop />
       <Header title="传感器诊断" align="left" back onBackPress={requestLeave} rightLabel="关闭" onRightPress={requestLeave} />
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
         style={styles.flex}
         contentInsetAdjustmentBehavior="automatic"
@@ -352,32 +419,63 @@ export default function DiagnosticCaptureScreen({
       >
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>本机诊断</Text>
-          <Text style={styles.title}>记录一段真实动作</Text>
+          <Text style={styles.title}>记录真实动作</Text>
         </View>
-        <Card style={[{ padding: 16 }, getGlassSurfaceStyle(theme, 'card')]}>
+        <Card style={[getGlassSurfaceStyle(theme, 'card'), { padding: 16 }]}>
           <Text style={styles.annotationTitle}>本次采集设置</Text>
-          {[
+          {([
+            ['compass', '参考路线', selectedRoute?.name ?? '未选择'],
+            ['smartphone', '设备品牌', deviceBrand.trim() || '必填 · 未填'],
             ['run', '真实动作', ACTIVITY_OPTIONS.find(item => item.key === activity)?.label ?? '向上爬楼'],
-            ['cellphone', '手机位置', carryMode === 'pocket' ? '裤子口袋' : '贴身腰包'],
-            ['account-group', '匿名设备组', deviceCohortId],
-            ['account', '采集者化名', participantId],
-          ].map(([icon, label, value]) => <Pressable key={label} disabled={recording} accessibilityRole="button"
-            accessibilityLabel={`修改${label}`} accessibilityHint={`参考路线：${selectedRoute?.name ?? '请选择参考楼梯'}`} onPress={() => setConfigOpen(true)}
-            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.line }}>
-            <UIIcon name={resolveUIIconName(icon)} size={22} color={theme.brandText} /><Text style={{ flex: 1, color: theme.mutedStrong, fontSize: 16 }}>{label}</Text>
-            <Text style={{ color: theme.ink, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{value}</Text>
-            {!recording ? <UIIcon name="chevron-right" size={18} color={theme.muted} /> : null}
+            ['smartphone', '手机位置', carryMode === 'pocket' ? '裤子口袋' : '贴身腰包'],
+            ['group', '设备分组', deviceCohortId],
+            ['user', '采集者化名', participantId],
+          ] as const).map(([icon, label, value]) => <Pressable key={label} disabled={configLocked} accessibilityRole="button"
+            accessibilityState={{ disabled: configLocked }} accessibilityLabel={`${configLocked ? '' : '修改'}${label}，${value}`} onPress={() => setConfigOpen(true)}
+            style={{ flexDirection: 'row', alignItems: 'center', minHeight: theme.tapMin, paddingVertical: 8, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.line }}>
+            <UIIcon name={icon} size={22} color={theme.brandText} /><Text style={{ flex: 1, color: theme.mutedStrong, fontSize: 16 }}>{label}</Text>
+            <Text style={{ flex: 1, textAlign: 'right', color: theme.ink, fontSize: 16, fontWeight: '800' }}>{value}</Text>
+            {!configLocked ? <UIIcon name="chevron-right" size={18} color={theme.muted} /> : null}
           </Pressable>)}
         </Card>
         <FlowSheet visible={configOpen} title="本次采集设置" onClose={() => setConfigOpen(false)}>
           <Text style={styles.subtitle}>原始运动数据只保存在本机。导出文件会移除路线地点和经纬度；只有点击结束并导出才会打开系统分享。</Text>
+        {validationMessage ? <Text accessibilityRole="alert" style={[styles.subtitle, { color: theme.redInk }]}>{validationMessage}</Text> : null}
+        <Text style={styles.sectionLabel}>设备品牌（小写，例如 xiaomi）</Text>
+        <TextInput
+          value={deviceBrand}
+          onChangeText={value => { setDeviceBrand(value); setValidationMessage('') }}
+          editable={!recording}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={24}
+          accessibilityLabel="设备品牌"
+          placeholder="例如 xiaomi"
+          placeholderTextColor={theme.muted}
+          style={styles.cohortInput}
+        />
+        <Text style={styles.sectionLabel}>采集者化名（不要填姓名/手机号）</Text>
+        <TextInput
+          value={participantId}
+          onChangeText={value => { setParticipantId(value); setValidationMessage('') }}
+          editable={!recording}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={32}
+          accessibilityLabel="采集者化名代码"
+          accessibilityHint="只填写化名代码，例如 p01；不要填写真实姓名或联系方式"
+          placeholder="例如 p01"
+          placeholderTextColor={theme.muted}
+          style={styles.cohortInput}
+        />
         <Text style={styles.sectionLabel}>参考路线</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="参考路线">
         {routes.length ? (
           routes.map((route) => (
             <Pressable
               key={route.id}
               accessibilityRole="radio"
-              accessibilityState={{ selected: route.id === routeId }}
+              accessibilityState={{ checked: route.id === routeId, disabled: recording }}
               disabled={recording}
               onPress={() => chooseRoute(route)}
             >
@@ -404,14 +502,15 @@ export default function DiagnosticCaptureScreen({
             <Text style={styles.emptyText}>至少需要一条已经完成首次采集的路线。</Text>
           </Card>
         )}
+        </View>
 
         <Text style={styles.sectionLabel}>真实动作</Text>
-        <View style={styles.chipGrid}>
+        <View style={styles.chipGrid} accessibilityRole="radiogroup" accessibilityLabel="真实动作">
           {ACTIVITY_OPTIONS.map((item) => (
             <Pressable
               key={item.key}
               accessibilityRole="radio"
-              accessibilityState={{ selected: activity === item.key }}
+              accessibilityState={{ checked: activity === item.key, disabled: recording }}
               disabled={recording}
               style={[
                 styles.chip,
@@ -432,7 +531,7 @@ export default function DiagnosticCaptureScreen({
         </View>
 
         <Text style={styles.sectionLabel}>手机位置</Text>
-        <View style={styles.segmented}>
+        <View style={styles.segmented} accessibilityRole="radiogroup" accessibilityLabel="手机位置">
           {([
             ['pocket', '裤袋'],
             ['waist', '腰部'],
@@ -440,7 +539,7 @@ export default function DiagnosticCaptureScreen({
             <Pressable
               key={key}
               accessibilityRole="radio"
-              accessibilityState={{ selected: carryMode === key }}
+              accessibilityState={{ checked: carryMode === key, disabled: recording }}
               disabled={recording}
               style={[
                 styles.segment,
@@ -474,40 +573,12 @@ export default function DiagnosticCaptureScreen({
           style={styles.cohortInput}
         />
 
-        <Text style={styles.sectionLabel}>采集者化名（不要填姓名/手机号）</Text>
-        <TextInput
-          value={participantId}
-          onChangeText={setParticipantId}
-          editable={!recording}
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={32}
-          accessibilityLabel="采集者化名代码"
-          accessibilityHint="只填写化名代码，例如 p01；不要填写真实姓名或联系方式"
-          placeholder="例如 p01"
-          placeholderTextColor={theme.muted}
-          style={styles.cohortInput}
-        />
-
-        <Text style={styles.sectionLabel}>设备品牌（小写，例如 xiaomi）</Text>
-        <TextInput
-          value={deviceBrand}
-          onChangeText={setDeviceBrand}
-          editable={!recording}
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={24}
-          accessibilityLabel="设备品牌"
-          placeholder="例如 xiaomi"
-          placeholderTextColor={theme.muted}
-          style={styles.cohortInput}
-        />
-
+        <Button title="完成设置" variant="secondary" onPress={() => setConfigOpen(false)} />
         </FlowSheet>
-        <Card raised style={[styles.liveCard, getGlassSurfaceStyle(theme, 'feature')]}>
+        <Card raised style={[getGlassSurfaceStyle(theme, 'feature'), styles.liveCard]}>
           <View style={styles.liveHead}>
             <Text style={styles.annotationTitle}>采集状态</Text>
-            <Text style={{ color: recording ? theme.brandText : theme.mutedStrong, fontSize: 17, fontWeight: '800' }}>{recording ? '● 采集中' : exporting ? '正在导出' : '待机'}</Text>
+            <Text style={{ color: recording ? theme.brandText : theme.mutedStrong, fontSize: 17, fontWeight: '800' }}>{recording ? '● 采集中' : exporting ? '正在导出' : hasPendingBundle ? '可重试导出' : '待机'}</Text>
           </View>
           <Text style={{ ...typography.digits, color: theme.ink, fontSize: 62, lineHeight: 74, textAlign: 'center', marginVertical: 8 }}>{formatDuration(elapsedMs)}</Text>
           <View style={[styles.metrics, { borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 10, marginTop: 0 }]}>
@@ -519,7 +590,7 @@ export default function DiagnosticCaptureScreen({
             </View>)}
           </View>
         </Card>
-        {recording && !isNegative ? <Card style={[{ padding: 16 }, getGlassSurfaceStyle(theme, 'card')]}>
+        {recording && !isNegative ? <Card style={[getGlassSurfaceStyle(theme, 'card'), { padding: 16 }]}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
             <Text style={styles.annotationTitle}>人工真值标注</Text>
             <Text style={[styles.annotationHint, { marginTop: 0 }]}>{markedFloor} 楼 · {turnCount} 次转弯</Text>
@@ -531,7 +602,7 @@ export default function DiagnosticCaptureScreen({
               style={[styles.annotationButton, { backgroundColor: 'transparent' }]}><Text style={{ color: theme.ink, fontSize: 16, fontWeight: '800' }}>标记转弯</Text></Pressable>
           </View>
         </Card> : null}
-        {message ? <Text selectable style={styles.message}>{message}</Text> : null}
+        {message ? <Text selectable accessibilityRole={messageIsError ? 'alert' : undefined} accessibilityLiveRegion={messageIsError ? 'polite' : undefined} style={[styles.message, messageIsError && { color: theme.redInk }]}>{message}</Text> : null}
 
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
@@ -541,13 +612,30 @@ export default function DiagnosticCaptureScreen({
             accessibilityLabel="结束传感器诊断并导出本地文件"
             onPress={finishCapture}
           />
+        ) : hasPendingBundle ? (
+          <>
+            <Button title="重试导出本次采集" loading={exporting} onPress={retryExport} />
+            <Button title="结束本次采集" variant="secondary" disabled={exporting} onPress={() => {
+              if (operationRef.current) return
+              Alert.alert('结束本次采集？', '结束后无法再重试导出本次样本。已经保存的文件不受影响。', [
+                { text: '取消', style: 'cancel' },
+                { text: '结束本次', style: 'destructive', onPress: () => {
+                  if (operationRef.current) return
+                  pendingBundleRef.current = null
+                  setHasPendingBundle(false)
+                  setMessageIsError(false)
+                  setMessage('')
+                } },
+              ])
+            }} />
+          </>
         ) : (
           <Button
             title="开始诊断采集"
             accessibilityLabel="开始本地传感器诊断采集"
             onPress={startCapture}
-            disabled={!selectedRoute || exporting}
-            loading={exporting}
+            disabled={!selectedRoute || exporting || starting}
+            loading={exporting || starting}
           />
         )}
       </View>
@@ -699,6 +787,6 @@ const makeStyles = (theme: Theme) =>
     },
     annotationButtonValue: { color: theme.brandText, fontSize: 21, fontWeight: '900' },
     annotationButtonLabel: { marginTop: 4, color: theme.brandText, fontSize: theme.fontSmall, lineHeight: 18, fontWeight: '800' },
-    message: { marginTop: 12, color: theme.muted, fontSize: theme.fontSmall, lineHeight: 18 },
-    footer: { backgroundColor: theme.paper, borderTopWidth: 0, borderTopColor: theme.line, paddingHorizontal: theme.pagePaddingH, paddingTop: 8 },
+    message: { marginTop: sport.space.md, color: theme.mutedStrong, fontSize: theme.fontSmall, lineHeight: 18 },
+    footer: { backgroundColor: theme.paper, borderTopWidth: 0, borderTopColor: theme.line, paddingHorizontal: theme.pagePaddingH, paddingTop: 8, gap: 8 },
   })

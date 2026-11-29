@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native'
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import { sport } from '../theme'
 
 const OUTER_LAYOUT_KEYS = new Set([
   'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf',
@@ -44,6 +45,13 @@ export function MotionPressable({
   const reduced = useReducedMotion()
   const scale = useSharedValue(1)
   const opacity = useSharedValue(1)
+  useEffect(() => {
+    if (!props.disabled && !reduced) return
+    cancelAnimation(scale)
+    cancelAnimation(opacity)
+    scale.set(1)
+    opacity.set(1)
+  }, [props.disabled, reduced, scale, opacity])
   const animated = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
     opacity: opacity.get(),
@@ -55,23 +63,23 @@ export function MotionPressable({
   return (
     <Pressable
       {...props}
+      accessibilityState={props.disabled ? { ...props.accessibilityState, disabled: true } : props.accessibilityState}
       style={state => {
         if (typeof style === 'function') {
           const resolved = StyleSheet.flatten(style(state))
-          return splitPressableStyle(resolved).outer
+          return [splitPressableStyle(resolved).outer, props.disabled && { opacity: sport.opacity.disabled }]
         }
-        return outer
+        return [outer, props.disabled && { opacity: sport.opacity.disabled }]
       }}
       onPressIn={event => {
-        if (!reduced) {
-          scale.set(withTiming(0.97, { duration: 90, easing: Easing.out(Easing.cubic) }))
-        }
-        opacity.set(withTiming(pressedOpacity, { duration: 90, easing: Easing.out(Easing.cubic) }))
+        if (props.disabled) return
+        scale.set(reduced ? 1 : withTiming(0.97, { duration: 90, easing: Easing.out(Easing.cubic) }))
+        opacity.set(reduced ? pressedOpacity : withTiming(pressedOpacity, { duration: 90, easing: Easing.out(Easing.cubic) }))
         onPressIn?.(event)
       }}
       onPressOut={event => {
-        scale.set(reduced ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
-        opacity.set(reduced ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
+        scale.set(reduced || props.disabled ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
+        opacity.set(reduced || props.disabled ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
         onPressOut?.(event)
       }}
     >

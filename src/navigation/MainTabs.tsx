@@ -1,13 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { BlurTargetView, BlurView } from 'expo-blur'
-import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
+import { BottomTabBarHeightCallbackContext, BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { TabActions } from '@react-navigation/native'
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { MainTabParamList } from './types'
-import { getPrimaryActionPaint, getThemeSkinId, isMotionRing, typography, useTheme } from '../theme'
+import { getDockSelectionPaint, typography, useTheme } from '../theme'
 import { GLASS_DOCK_CONTENT_HEIGHT, GLASS_DOCK_H_MARGIN, GLASS_DOCK_MARGIN } from '../components/glass-material'
 import { UIIcon } from '../components/ui-icon'
 import { triggerHaptic } from '../services/preferences'
@@ -52,19 +52,12 @@ const blurTargetRefs: Record<TabRouteName, React.RefObject<View | null>> = {
   Profile: React.createRef<View>(),
 }
 
-interface GlacierTargetState {
-  ready: Partial<Record<TabRouteName, boolean>>
-  markReady: (name: TabRouteName) => void
-}
-
-const GlacierTargetContext = createContext<GlacierTargetState>({
-  ready: {},
-  markReady: () => {},
-})
+const GlacierTargetReadyContext = createContext<Partial<Record<TabRouteName, boolean>>>({})
+const GlacierMarkReadyContext = createContext<(name: TabRouteName) => void>(() => {})
 
 function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<any>) {
   function GlacierScreen(props: any) {
-    const { markReady } = useContext(GlacierTargetContext)
+    const markReady = useContext(GlacierMarkReadyContext)
     return (
       <View style={styles.screenFrame}>
         <BlurTargetView
@@ -88,24 +81,26 @@ const ProfileTabScreen = makeGlacierScreen('Profile', SettingsScreen)
 
 function GlassDockBackground({ routeName }: { routeName: TabRouteName }) {
   const theme = useTheme()
-  const { ready } = useContext(GlacierTargetContext)
+  const ready = useContext(GlacierTargetReadyContext)
   const supportsBlur = Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 31)
-  const overlayFill = supportsBlur ? withAlpha(theme.glass.fill, theme.glass.overlayOpacity) : theme.card
-  const targetRef = blurTargetRefs[routeName]
-  if (supportsBlur && ready[routeName]) {
-    return (
+  if (!supportsBlur || !ready[routeName]) {
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.card }]} />
+  }
+  const overlayFill = withAlpha(theme.glass.fill, theme.glass.dockOpacity)
+  return (
+    <>
       <BlurView
-        blurTarget={Platform.OS === 'android' ? targetRef : undefined}
+        blurTarget={Platform.OS === 'android' ? blurTargetRefs[routeName] : undefined}
         tint={Platform.OS === 'android' ? (theme.isDark ? 'dark' : 'light') : (theme.isDark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterial')}
         intensity={theme.glass.blurIntensity}
         blurReductionFactor={theme.glass.blurReductionFactor}
         blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : 'none'}
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: overlayFill }]}
+        style={StyleSheet.absoluteFill}
       />
-    )
-  }
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: overlayFill }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: overlayFill }]} />
+    </>
+  )
 }
 
 /** 浮动玻璃胶囊位于内容之上，四个真实原生触区共用 React Navigation 的标签事件。 */
@@ -116,10 +111,10 @@ function GlacierDockBar(props: BottomTabBarProps) {
   const { index, routes } = props.state
   const focusedName = routes[index].name as TabRouteName
   const dockShadow = theme.elevation.level3.shadow
-  const motionRing = isMotionRing(theme)
-  const activeColor = theme.isDark && getThemeSkinId(theme) === 'eva-unit-01' ? getPrimaryActionPaint(theme).fill : theme.brandText
+  const selectionPaint = getDockSelectionPaint(theme)
   const pressFill = withAlpha(theme.brand, theme.isDark ? 0.17 : 0.09)
   const dockHeight = glacierDockHeight(fontScale)
+  const reportHeight = useContext(BottomTabBarHeightCallbackContext)
   const dockSlot = dockHeight + insets.bottom + GLASS_DOCK_MARGIN
   const reduced = useReducedMotion()
   const horizontalInset = Math.max(GLASS_DOCK_H_MARGIN, insets.left, insets.right)
@@ -135,6 +130,7 @@ function GlacierDockBar(props: BottomTabBarProps) {
   return (
     <View collapsable={false} pointerEvents="box-none" style={[styles.dockSlot, { height: dockSlot, marginTop: -dockSlot }]}>
       <View
+        onLayout={event => reportHeight?.(event.nativeEvent.layout.height)}
         style={[
           styles.dockFrame,
           {
@@ -155,7 +151,7 @@ function GlacierDockBar(props: BottomTabBarProps) {
       >
         <View style={[styles.dockShell, { borderRadius: theme.radius.lg }]}>
           <GlassDockBackground routeName={focusedName} />
-          <View style={styles.dockButtons}>
+          <View accessibilityRole="tablist" style={styles.dockButtons}>
             <Animated.View
               pointerEvents="none"
               style={[
@@ -163,19 +159,15 @@ function GlacierDockBar(props: BottomTabBarProps) {
                 activeStyle,
                 {
                   width: tabWidth,
-                  borderColor: motionRing
-                    ? withAlpha(theme.isDark ? theme.brandVisual.ringEnd : theme.brand, theme.isDark ? 0.56 : 0.42)
-                    : withAlpha(activeColor, 0.38),
-                  backgroundColor: motionRing
-                    ? withAlpha(theme.isDark ? theme.brandVisual.ringEnd : theme.brand, theme.isDark ? 0.22 : 0.14)
-                    : withAlpha(theme.brand, theme.isDark ? 0.29 : 0.16),
+                  borderColor: selectionPaint.stroke,
+                  backgroundColor: selectionPaint.fill,
                 },
               ]}
             />
             {routes.map((route, routeIndex) => {
               const name = route.name as TabRouteName
               const selected = routeIndex === index
-              const color = selected ? activeColor : theme.mutedStrong
+              const color = selected ? selectionPaint.ink : theme.mutedStrong
               return (
                 <Pressable
                   key={route.key}
@@ -221,10 +213,9 @@ export default function MainTabs() {
   const markReady = useCallback((name: TabRouteName) => {
     setReadyRoutes(prev => (prev[name] ? prev : { ...prev, [name]: true }))
   }, [])
-  const glacierTarget = useMemo(() => ({ ready: readyRoutes, markReady }), [readyRoutes, markReady])
-
   return (
-    <GlacierTargetContext.Provider value={glacierTarget}>
+    <GlacierMarkReadyContext.Provider value={markReady}>
+    <GlacierTargetReadyContext.Provider value={readyRoutes}>
       <View style={styles.screenFrame}>
         <Tab.Navigator
           initialRouteName="Train"
@@ -250,7 +241,8 @@ export default function MainTabs() {
           <Tab.Screen name="Profile" component={ProfileTabScreen} options={{ title: '设置' }} />
         </Tab.Navigator>
       </View>
-    </GlacierTargetContext.Provider>
+    </GlacierTargetReadyContext.Provider>
+    </GlacierMarkReadyContext.Provider>
   )
 }
 

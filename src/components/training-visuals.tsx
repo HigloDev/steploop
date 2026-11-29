@@ -18,6 +18,7 @@ export function WeekBars({ days, inverted = false, compact = false }: { days: We
   return (
     <View
       style={styles.week}
+      accessible
       accessibilityRole="image"
       accessibilityLabel={`本周每天爬升层数：${days.map(day => `周${day.label} ${day.floors} 层`).join('，')}`}
     >
@@ -160,6 +161,7 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
   const motionRing = isMotionRing(theme)
   const { fontScale } = useWindowDimensions()
   const scroll = useRef<ScrollView>(null)
+  const scrolledKeyRef = useRef<string | null>(null)
   const [selectedAt, setSelectedAt] = useState<number | null>(null)
   const selected =
     points.find(point => point.bucketStart === selectedAt) ??
@@ -167,6 +169,7 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
     points.at(-1)
   const maximum = Math.max(1, ...points.map(point => point.ascentM))
   if (!selected) return null
+  const chartKey = `${points[0].bucketStart}:${points.at(-1)?.bucketStart}:${points.length}`
   return (
     <View
       style={{
@@ -182,10 +185,14 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
         <Text style={{ ...typography.digits, color: theme.brandInk, fontSize: 19 }}>{Math.round(selected.ascentM)} 米</Text>
       </View>
       <ScrollView
-        key={points[0].bucketStart}
+        key={chartKey}
         ref={scroll}
         horizontal
-        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
+        onContentSizeChange={() => {
+          if (scrolledKeyRef.current === chartKey || !scroll.current) return
+          scrolledKeyRef.current = chartKey
+          scroll.current.scrollToEnd({ animated: false })
+        }}
         contentContainerStyle={{ flexGrow: 1, gap: sport.space.sm, paddingTop: sport.space.md, paddingBottom: sport.space.xs }}
       >
         {points.map(point => {
@@ -207,16 +214,10 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
               <View style={{ height: 76, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
                 <View
                   style={{
-                    width: motionRing ? 12 : 14,
+                    width: isSelected ? 18 : motionRing ? 12 : 14,
                     borderRadius: motionRing ? 999 : 3,
                     height: point.ascentM > 0 ? 6 + (point.ascentM / maximum) * 70 : 2,
-                    backgroundColor: isSelected
-                      ? theme.brandText
-                      : point.ascentM > 0
-                        ? theme.brandTint
-                        : motionRing
-                          ? theme.brandVisual.ringTrack
-                          : theme.line,
+                    backgroundColor: isSelected ? theme.brandText : theme.mutedStrong,
                   }}
                 />
               </View>
@@ -227,7 +228,7 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
           )
         })}
       </ScrollView>
-      <Text style={{ color: theme.muted, fontSize: sport.type.caption, marginTop: sport.space.md }}>
+      <Text accessibilityLiveRegion="polite" style={{ color: theme.mutedStrong, fontSize: sport.type.caption, marginTop: sport.space.md }}>
         {selected.workouts} 次训练 · {selected.floors} 层 · 净爬楼 {formatDuration(selected.activeDurationMs)}
       </Text>
     </View>

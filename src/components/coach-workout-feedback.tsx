@@ -15,8 +15,10 @@ export function CoachWorkoutFeedback({ workout, navigation }: { workout: ClimbWo
   const lock = useRef(false)
   useEffect(() => {
     let live = true
+    setError('')
     syncCoachWorkouts([workout]).then(s => {
       if (!live) return
+      setError('')
       const record = s.workouts.find(w => w.id === workout.id)
       setHasRecord(!!record)
       setEffort(record?.effort ?? '')

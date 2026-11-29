@@ -116,7 +116,7 @@ export const MotionBrandBadge = memo(function MotionBrandBadge({
           height={34.5}
           rx={10.25}
           fill="none"
-          stroke="rgba(196, 236, 255, 0.42)"
+          stroke={v.frostStroke}
           strokeWidth={1}
         />
       </Svg>
@@ -132,8 +132,10 @@ export const MotionBrandBadge = memo(function MotionBrandBadge({
  */
 export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
   variant = 'home',
+  showRing = true,
 }: {
   variant?: 'home' | 'coach' | 'summary'
+  showRing?: boolean
 }) {
   const theme = useTheme()
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
@@ -182,22 +184,21 @@ export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
       importantForAccessibility="no-hide-descendants"
       style={StyleSheet.absoluteFill}
     >
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox="0 0 360 220"
-        preserveAspectRatio="xMidYMid slice"
-        accessible={false}
-      >
+      <Svg width="100%" height="100%" viewBox="0 0 360 220" preserveAspectRatio="none" style={StyleSheet.absoluteFill} accessible={false}>
         <Defs>
           <LinearGradient id={bgId} x1="0" y1="1" x2="1" y2="0">
             <Stop offset="0%" stopColor={v.gradientStart} />
-            <Stop offset="58%" stopColor="#062F86" />
+            <Stop offset="58%" stopColor={theme.heroSurface} />
             <Stop offset="100%" stopColor={v.gradientEnd} />
           </LinearGradient>
+        </Defs>
+        <Rect width={360} height={220} fill={`url(#${bgId})`} />
+      </Svg>
+      {showRing ? <View style={[StyleSheet.absoluteFill, variant === 'summary' && { bottom: '52%' }]}>
+      <Svg width="100%" height="100%" viewBox="0 0 384 220" preserveAspectRatio="xMaxYMid meet" style={StyleSheet.absoluteFill} accessible={false}>
+        <Defs>
           <LinearGradient id={ringId} x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0%" stopColor={v.ringStart} />
-            <Stop offset="52%" stopColor="#72D4FF" />
             <Stop offset="100%" stopColor={v.ringEnd} />
           </LinearGradient>
           <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
@@ -206,31 +207,13 @@ export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
             <Stop offset="100%" stopColor={v.ringGlow} stopOpacity={0} />
           </RadialGradient>
           <LinearGradient id={stairId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor="#E4F4FF" stopOpacity={0.28} />
-            <Stop offset="100%" stopColor="#8CC4FF" stopOpacity={0.10} />
-          </LinearGradient>
-          <LinearGradient id={leftMaskId} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#041954" stopOpacity={0.86} />
-            <Stop offset="48%" stopColor="#05216A" stopOpacity={0.72} />
-            <Stop offset="70%" stopColor="#05216A" stopOpacity={0.22} />
-            <Stop offset="90%" stopColor="#05216A" stopOpacity={0} />
-          </LinearGradient>
-          <LinearGradient id={topMaskId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor="#041C5C" stopOpacity={0.68} />
-            <Stop offset="34%" stopColor="#041C5C" stopOpacity={0} />
-          </LinearGradient>
-          <LinearGradient id={bottomMaskId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="58%" stopColor="#041852" stopOpacity={0} />
-            <Stop offset="82%" stopColor="#041852" stopOpacity={0.68} />
-            <Stop offset="100%" stopColor="#041852" stopOpacity={0.90} />
+            <Stop offset="0%" stopColor={v.ringStart} stopOpacity={0.28} />
+            <Stop offset="100%" stopColor={v.ringEnd} stopOpacity={0.10} />
           </LinearGradient>
           <ClipPath id={clipId}>
             <Circle cx={cx} cy={cy} r={innerR} />
           </ClipPath>
         </Defs>
-
-        {/* 对角深钴蓝→亮电蓝背景 */}
-        <Rect x={0} y={0} width={360} height={220} fill={`url(#${bgId})`} />
 
         {/* 克制的 12 点钟端头光晕 */}
         <Circle cx={head.x} cy={head.y} r={24} fill={`url(#${glowId})`} />
@@ -240,7 +223,7 @@ export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
           <Path d={unifiedStepsPath} fill={`url(#${stairId})`} />
           <Path
             d={`M ${(s1x + cr).toFixed(1)} ${s1y.toFixed(1)} H ${s2x.toFixed(1)} M ${(s2x + cr).toFixed(1)} ${s2y.toFixed(1)} H ${s3x.toFixed(1)} M ${(s3x + cr).toFixed(1)} ${s3y.toFixed(1)} H ${rightX.toFixed(1)}`}
-            stroke="rgba(244, 251, 255, 0.42)"
+            stroke={v.frostStroke}
             strokeWidth={1.3}
             strokeLinecap="round"
           />
@@ -256,13 +239,33 @@ export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
           strokeOpacity={variant === 'summary' ? 0.50 : variant === 'coach' ? 0.58 : 0.76}
         />
 
-        {/* 左/上/下三向深钴蓝可读性保护遮罩：隔离装饰与前景文案/按钮 */}
+      </Svg>
+      </View> : null}
+      {/* 遮罩铺满实际卡片，不随等比运动环被裁切。 */}
+      <Svg width="100%" height="100%" viewBox="0 0 360 220" preserveAspectRatio="none" style={StyleSheet.absoluteFill} accessible={false}>
+        <Defs>
+          <LinearGradient id={leftMaskId} x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0%" stopColor={v.gradientStart} stopOpacity={0.86} />
+            <Stop offset="48%" stopColor={v.gradientStart} stopOpacity={0.72} />
+            <Stop offset="70%" stopColor={v.gradientStart} stopOpacity={0.22} />
+            <Stop offset="90%" stopColor={v.gradientStart} stopOpacity={0} />
+          </LinearGradient>
+          <LinearGradient id={topMaskId} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={v.gradientStart} stopOpacity={0.68} />
+            <Stop offset="34%" stopColor={v.gradientStart} stopOpacity={0} />
+          </LinearGradient>
+          <LinearGradient id={bottomMaskId} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="58%" stopColor={v.gradientStart} stopOpacity={0} />
+            <Stop offset="82%" stopColor={v.gradientStart} stopOpacity={0.68} />
+            <Stop offset="100%" stopColor={v.gradientStart} stopOpacity={0.90} />
+          </LinearGradient>
+        </Defs>
         <Rect x={0} y={0} width={360} height={220} fill={`url(#${leftMaskId})`} />
         <Rect x={0} y={0} width={360} height={220} fill={`url(#${topMaskId})`} />
         <Rect x={0} y={0} width={360} height={220} fill={`url(#${bottomMaskId})`} />
 
         {/* 卡片顶部细冰光描边 */}
-        <Path d="M 18 1 H 342" stroke="rgba(202, 238, 255, 0.36)" strokeWidth={1.2} strokeLinecap="round" />
+        <Path d="M 18 1 H 342" stroke={v.frostStroke} strokeWidth={1.2} strokeLinecap="round" />
       </Svg>
     </View>
   )
@@ -296,20 +299,21 @@ export const MotionRingArc = memo(function MotionRingArc({
   const clamped = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0
   const maxSweep = 332
   const startDeg = 14
-  const r = (size - strokeWidth * 2 - 4) / 2
+  const glowRadius = strokeWidth * 1.65
+  const r = Math.max(1, size / 2 - (reducedMotion || estimated ? strokeWidth / 2 : glowRadius) - 1)
   const cx = size / 2
   const cy = size / 2
   const gradId = `mra-g-${uid}`
   const glowId = `mra-gl-${uid}`
   const sweep = clamped * maxSweep
   const tip = polar(cx, cy, r, startDeg + sweep)
-  const trackColor = onHero ? 'rgba(186, 224, 255, 0.24)' : v.ringTrack
-  const strokeStart = estimated ? theme.amber : (onHero || theme.isDark ? v.ringStart : '#3588FF')
-  const strokeEnd = estimated ? theme.amberInk : (onHero || theme.isDark ? v.ringEnd : theme.brand)
+  const trackColor = onHero ? v.frostFill : v.ringTrack
+  const strokeStart = estimated ? theme.amberInk : (onHero || theme.isDark ? v.ringStart : theme.brandText)
+  const strokeEnd = estimated ? theme.amberInk : (onHero || theme.isDark ? v.ringEnd : theme.brandText)
 
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={StyleSheet.absoluteFill} accessible={false}>
+      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={StyleSheet.absoluteFill} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Defs>
           <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0%" stopColor={strokeStart} />
@@ -332,7 +336,7 @@ export const MotionRingArc = memo(function MotionRingArc({
         {clamped > 0.005 ? (
           <>
             {!reducedMotion && !estimated ? (
-              <Circle cx={tip.x} cy={tip.y} r={strokeWidth * 1.65} fill={`url(#${glowId})`} />
+              <Circle cx={tip.x} cy={tip.y} r={glowRadius} fill={`url(#${glowId})`} />
             ) : null}
             <Path
               d={describeArc(cx, cy, r, startDeg, sweep)}
@@ -372,8 +376,8 @@ export const MotionCardAccent = memo(function MotionCardAccent({
       <Svg width="100%" height="100%" viewBox="0 0 180 120" preserveAspectRatio="xMaxYMax meet" accessible={false}>
         <Defs>
           <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={theme.isDark ? v.ringStart : '#0A5CE8'} stopOpacity={theme.isDark ? 0.22 : 0.12} />
-            <Stop offset="100%" stopColor={theme.isDark ? v.ringEnd : '#15B8E8'} stopOpacity={theme.isDark ? 0.34 : 0.18} />
+            <Stop offset="0%" stopColor={theme.isDark ? v.ringStart : theme.brandText} stopOpacity={theme.isDark ? 0.22 : 0.12} />
+            <Stop offset="100%" stopColor={v.ringEnd} stopOpacity={theme.isDark ? 0.34 : 0.18} />
           </LinearGradient>
         </Defs>
         <Path
@@ -415,7 +419,7 @@ export const MotionCompletionHalo = memo(function MotionCompletionHalo({
   const topHead = polar(cx, cy, r, 351)
 
   return (
-    <View style={{ width: frameSize, alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+    <View style={{ width: frameSize, minHeight: frameSize, alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
       <View
         pointerEvents="none"
         accessible={false}
@@ -426,13 +430,13 @@ export const MotionCompletionHalo = memo(function MotionCompletionHalo({
         <Svg width={frameSize} height={frameSize} viewBox={`0 0 ${frameSize} ${frameSize}`} accessible={false}>
           <Defs>
             <RadialGradient id={bgId} cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor={theme.isDark ? '#0B49BD' : '#57C4FF'} stopOpacity={theme.isDark ? 0.30 : 0.16} />
-              <Stop offset="72%" stopColor={theme.isDark ? '#06205E' : '#85C4FF'} stopOpacity={theme.isDark ? 0.10 : 0.05} />
+              <Stop offset="0%" stopColor={theme.isDark ? v.gradientEnd : v.ringGlow} stopOpacity={theme.isDark ? 0.30 : 0.16} />
+              <Stop offset="72%" stopColor={theme.isDark ? v.gradientStart : v.ringStart} stopOpacity={theme.isDark ? 0.10 : 0.05} />
               <Stop offset="100%" stopColor={theme.paper} stopOpacity={0} />
             </RadialGradient>
             <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor={theme.isDark ? v.ringStart : '#3388FF'} />
-              <Stop offset="100%" stopColor={theme.isDark ? v.ringEnd : '#15C4EE'} />
+              <Stop offset="0%" stopColor={theme.isDark ? v.ringStart : theme.brandText} />
+              <Stop offset="100%" stopColor={v.ringEnd} />
             </LinearGradient>
             <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
               <Stop offset="0%" stopColor={v.ringGlow} stopOpacity={theme.isDark ? 0.62 : 0.36} />
@@ -440,7 +444,7 @@ export const MotionCompletionHalo = memo(function MotionCompletionHalo({
             </RadialGradient>
           </Defs>
           <Circle cx={cx} cy={cy} r={r * 0.98} fill={`url(#${bgId})`} />
-          {!reducedMotion ? <Circle cx={topHead.x} cy={topHead.y} r={22} fill={`url(#${glowId})`} /> : null}
+          {!reducedMotion ? <Circle cx={topHead.x} cy={topHead.y} r={Math.min(22, topHead.y - 1)} fill={`url(#${glowId})`} /> : null}
           <Path
             d={describeArc(cx, cy, r, 14, 336)}
             fill="none"
@@ -461,10 +465,12 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
   width,
   height,
   variant = 'single',
+  showArtwork = true,
 }: {
   width: number
   height: number
   variant?: 'single' | 'weekly'
+  showArtwork?: boolean
 }) {
   const theme = useTheme()
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
@@ -477,10 +483,13 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
   const clipId = `mpb-clip-${uid}`
 
   const dark = theme.isDark
-  const cx = variant === 'weekly' ? width * 0.78 : width * 0.5
-  const cy = variant === 'weekly' ? height * 0.44 : height * 0.48
-  const r = variant === 'weekly' ? width * 0.34 : width * 0.38
-  const innerR = r - width * 0.045
+  const weekly = variant === 'weekly'
+  const square = width === height
+  const cx = weekly ? width * 0.84 : width * 0.5
+  const cy = height * (weekly ? 0.22 : 0.49)
+  // Keep the badge centered on the large figure, clear of both the quote and the height line.
+  const r = width * (weekly ? 0.092 : square ? 0.15 : 0.22)
+  const innerR = r * 0.88
   const head = polar(cx, cy, r, 350)
 
   return (
@@ -494,22 +503,21 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
       <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} accessible={false}>
         <Defs>
           <LinearGradient id={bgId} x1="0" y1="1" x2="1" y2="0">
-            <Stop offset="0%" stopColor={dark ? '#031546' : '#EBF4FF'} />
-            <Stop offset="55%" stopColor={dark ? '#062675' : '#F4F9FF'} />
-            <Stop offset="100%" stopColor={dark ? '#0A4FCF' : '#D5ECFF'} />
+            <Stop offset="0%" stopColor={dark ? v.gradientStart : theme.paper} />
+            <Stop offset="55%" stopColor={dark ? theme.heroSurface : theme.card} />
+            <Stop offset="100%" stopColor={dark ? v.gradientEnd : theme.brandTint} />
           </LinearGradient>
           <LinearGradient id={ringId} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor={dark ? v.ringStart : '#3388FF'} />
-            <Stop offset="55%" stopColor={dark ? '#6CD4FF' : '#0A68F0'} />
-            <Stop offset="100%" stopColor={dark ? v.ringEnd : '#15C4EE'} />
+            <Stop offset="0%" stopColor={dark ? v.ringStart : theme.brandText} />
+            <Stop offset="100%" stopColor={v.ringEnd} />
           </LinearGradient>
           <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
             <Stop offset="0%" stopColor={v.ringGlow} stopOpacity={dark ? 0.52 : 0.28} />
             <Stop offset="100%" stopColor={v.ringGlow} stopOpacity={0} />
           </RadialGradient>
           <LinearGradient id={stairId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={dark ? '#E2F3FF' : '#0A5CE8'} stopOpacity={dark ? 0.22 : 0.11} />
-            <Stop offset="100%" stopColor={dark ? '#84C4FF' : '#35B8F5'} stopOpacity={dark ? 0.07 : 0.04} />
+            <Stop offset="0%" stopColor={dark ? v.ringStart : theme.brandText} stopOpacity={dark ? 0.22 : 0.11} />
+            <Stop offset="100%" stopColor={v.ringEnd} stopOpacity={dark ? 0.07 : 0.04} />
           </LinearGradient>
           <ClipPath id={clipId}>
             <Circle cx={cx} cy={cy} r={innerR} />
@@ -517,7 +525,8 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
         </Defs>
 
         <Rect x={0} y={0} width={width} height={height} fill={`url(#${bgId})`} />
-        <Circle cx={head.x} cy={head.y} r={width * 0.11} fill={`url(#${glowId})`} />
+        {showArtwork ? <G opacity={weekly ? 0.56 : 1}>
+        <Circle cx={head.x} cy={head.y} r={r * (square ? 0.16 : 0.29)} fill={`url(#${glowId})`} />
 
         {/* 环底三级半透明圆角阶梯 */}
         <G clipPath={`url(#${clipId})`}>
@@ -531,10 +540,11 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
           d={describeArc(cx, cy, r, 14, 336)}
           fill="none"
           stroke={`url(#${ringId})`}
-          strokeWidth={Math.max(4, width * 0.028)}
+          strokeWidth={Math.max(2, width * (weekly ? 0.011 : square ? 0.018 : 0.028))}
           strokeLinecap="round"
           strokeOpacity={dark ? 0.68 : 0.32}
         />
+        </G> : null}
 
         {/* 外沿冰感细框 */}
         <Rect
@@ -544,7 +554,7 @@ export const MotionPosterBackdrop = memo(function MotionPosterBackdrop({
           height={height - 2}
           rx={width * 0.06}
           fill="none"
-          stroke={dark ? 'rgba(128, 224, 255, 0.28)' : 'rgba(10, 92, 232, 0.14)'}
+          stroke={theme.glass.stroke}
           strokeWidth={1.2}
         />
       </Svg>

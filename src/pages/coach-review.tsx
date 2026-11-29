@@ -10,11 +10,14 @@ import { useTheme } from '../theme'
 import { getGlassSurfaceStyle } from '../components/glass-material'
 
 interface ReviewDraft { effort: CoachEffort | ''; adjustment: CoachAdjustment; habit: 'steady' | 'needs_attention'; note: string }
+const defaultDraft: ReviewDraft = { effort: '', adjustment: 'keep', habit: 'steady', note: '' }
+const reviewReadFailure = '复盘草稿读取失败，已按默认内容开始。'
+
 export default function CoachReviewPage({ navigation, route }: RootStackScreen<'CoachReview'>) {
   const t = useTheme()
   const data = useCoachData(navigation), today = todayKey(), start = route.params.weekStart ?? weekStart(today)
   const key = route.params.enrollmentId + ':' + start
-  const [draft, setDraft] = useState<ReviewDraft>({ effort: '', adjustment: 'keep', habit: 'steady', note: '' })
+  const [draft, setDraft] = useState<ReviewDraft>(defaultDraft)
   const draftRef = useRef(draft), [busy, setBusy] = useState(false), lock = useRef(false)
   const [draftReady, setDraftReady] = useState(false), [draftError, setDraftError] = useState('')
   const e = data.state?.enrollments.find(v => v.id === route.params.enrollmentId)
@@ -22,23 +25,35 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
   const summary = data.state && e ? weeklySummary(data.state, e, today) : undefined
   useEffect(() => {
     let live = true
-    getCoachDraft<ReviewDraft>(key).then(value => {
+    draftRef.current = defaultDraft
+    setDraft(defaultDraft)
+    setDraftReady(false)
+    setDraftError('')
+    getCoachDraft<ReviewDraft>(key).catch(() => {
+      if (live) setDraftError(reviewReadFailure)
+      return undefined
+    }).then(value => {
       if (!live) return
       if (value && ['comfortable', 'hard', 'unwell', ''].includes(value.effort) &&
-          ['easier', 'keep', 'increase'].includes(value.adjustment) && typeof value.note === 'string') {
-        draftRef.current = value; setDraft(value)
-      }
+          ['easier', 'keep', 'increase'].includes(value.adjustment) &&
+          ['steady', 'needs_attention'].includes(value.habit) && typeof value.note === 'string') {
+        const restored = { ...value, note: value.note.slice(0, 500) }
+        draftRef.current = restored
+        setDraft(restored)
+      } else if (value !== undefined) setDraftError(reviewReadFailure)
       setDraftReady(true)
     }).catch(() => { if (live) { setDraftError('复盘草稿读取失败，请返回后重试。'); setDraftReady(false) } })
     return () => { live = false }
   }, [key])
   const update = (patch: Partial<ReviewDraft>) => {
+    if (!draftReady || lock.current) return
     const next = { ...draftRef.current, ...patch }
     draftRef.current = next; setDraft(next); data.setError('')
     void saveCoachDraft(key, next).then(() => setDraftError('')).catch(() => setDraftError('草稿暂未保存，当前输入仍在页面中。'))
   }
   const save = async () => {
-    if (!e || !summary || lock.current || !draftRef.current.effort) { data.setError('先选一项这一周的身体感受。'); return }
+    if (lock.current || !draftReady || !e || !summary || stored) return
+    if (!draftRef.current.effort) { data.setError('先选一项这一周的身体感受。'); return }
     if (start !== weekStart(todayKey())) { data.setError('已跨入新的一周，请返回后重新打开复盘。'); return }
     const value = draftRef.current
     lock.current = true; setBusy(true); data.setError('')
@@ -60,7 +75,7 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
     {e && summary && evidence ? <>
       {/* 本周复盘摘要 Hero 卡 */}
       <View style={[getGlassSurfaceStyle(t, 'feature'), { padding: 18, gap: 10 }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <CoachText size="small" style={{ fontWeight: '600' }}>{start} 这一周</CoachText>
           {stored ? <Pill tone="good">已保存 · {stored.reviewedOn}</Pill> : <Pill>进行中快照</Pill>}
         </View>
@@ -92,14 +107,15 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
       </> : route.params.weekStart && route.params.weekStart !== weekStart(today) ? (
         <CoachText tone="muted">未找到这周的已保存复盘。</CoachText>
       ) : <>
+        {draftError ? <CoachText size="small" tone="error" accessibilityRole="alert">{draftError}</CoachText> : null}
         <CoachSection card title="这一周，身体感觉怎样">
-          <NativeChoice value={draft.effort} disabled={busy} options={[
+          <NativeChoice value={draft.effort} disabled={busy || !draftReady} options={[
             { value: 'comfortable', label: '舒适' }, { value: 'hard', label: '有些吃力' }, { value: 'unwell', label: '身体不适' },
           ]} onChange={effort => update({ effort: effort as CoachEffort, adjustment: effort === 'unwell' || effort === 'hard' ? 'easier' : 'keep' })} />
           {draft.effort ? <CoachText size="small" tone={draft.effort === 'unwell' ? 'error' : 'muted'}>{reviewAdvice(summary, draft.effort)}</CoachText> : null}
         </CoachSection>
         <CoachSection card title="饮食、睡眠与日常活动">
-          <NativeChoice value={draft.habit} disabled={busy} options={[{ value: 'steady', label: '大体规律' }, { value: 'needs_attention', label: '下周继续关注' }]} onChange={habit => update({ habit })} />
+          <NativeChoice value={draft.habit} disabled={busy || !draftReady} options={[{ value: 'steady', label: '大体规律' }, { value: 'needs_attention', label: '下周继续关注' }]} onChange={habit => update({ habit })} />
           <Field
             label="给下周的自己留句话（选填，最多500字）"
             value={draft.note}
@@ -107,16 +123,16 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
             placeholder="例如：周三太忙，选短一点的时间也可以"
             multiline
             numberOfLines={3}
+            editable={!busy && draftReady}
           />
         </CoachSection>
         <CoachSection card title="接下来的课程怎么安排">
-          <NativeChoice value={draft.adjustment} disabled={busy} options={draft.effort === 'unwell' ? [{ value: 'easier', label: '先暂停，之后减量' }] : [
+          <NativeChoice value={draft.adjustment} disabled={busy || !draftReady} options={draft.effort === 'unwell' ? [{ value: 'easier', label: '先暂停，之后减量' }] : [
             { value: 'easier', label: '减少20%' }, { value: 'keep', label: '保持节奏' },
             ...(summary.canIncrease && draft.effort === 'comfortable' ? [{ value: 'increase', label: '增加10%' }] : []),
           ]} onChange={adjustment => update({ adjustment: adjustment as CoachAdjustment })} />
           <CoachText size="caption" tone="muted">只调整还未开始的后续课程；已完成的记录保留。加量需本周大部分课程完成，且每次都记录为舒适。体重短期不变不会自动加量。</CoachText>
         </CoachSection>
-        {draftError ? <CoachText size="small" tone="error">{draftError}</CoachText> : null}
         <CoachMessage error={data.error} />
         <Button
           title={draft.effort === 'unwell' ? '保存复盘并暂停课程' : '保存复盘与后续安排'}

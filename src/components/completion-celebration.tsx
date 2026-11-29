@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react'
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native'
+import { StatusBar } from 'expo-status-bar'
 import { useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { isMotionRing, typography, useTheme } from '../theme'
+import { getPrimaryActionPaint, isMotionRing, typography, useTheme } from '../theme'
 import { GlassBackdrop } from './glass-material'
 import { GlacierCompletionArt } from './glacier-completion'
 import { MotionBrandBadge, MotionCompletionHalo } from './motion-ring-graphics'
@@ -22,52 +23,53 @@ export function CompletionCelebration({
 }) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
+  const { width, height, fontScale } = useWindowDimensions()
   const reduced = useReducedMotion()
+  const action = getPrimaryActionPaint(theme)
+  const artSize = Math.min(220, width - 96, Math.max(128, height * 0.29))
+  const previewHeadline = (width - 56) / fontScale < 10 * typography.title.fontSize
+    ? '一步一步，\n筑起一栋楼'
+    : '一步一步，筑起一栋楼'
   const doneRef = useRef(onDone)
   doneRef.current = onDone
 
   useEffect(() => {
+    // A settings demo stays available for its explicit exit and screen readers.
+    if (preview) return
     const limit = setTimeout(() => doneRef.current(), reduced ? 3200 : 4800)
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      doneRef.current()
-      return true
-    })
-    return () => {
-      clearTimeout(limit)
-      back.remove()
-    }
-  }, [reduced])
+    return () => clearTimeout(limit)
+  }, [preview, reduced])
 
   return (
+    <Modal visible animationType={reduced ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent onRequestClose={() => doneRef.current()}>
+    <StatusBar style={theme.isDark ? 'light' : 'dark'} />
     <View
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          zIndex: 100,
+      accessibilityViewIsModal
+      style={{
+          flex: 1,
           backgroundColor: theme.paper,
           paddingTop: insets.top + 24,
           paddingBottom: insets.bottom + 16,
           paddingHorizontal: 28,
-        },
-      ]}
+      }}
     >
       <GlassBackdrop />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {isMotionRing(theme) ? (
           <MotionBrandBadge size={34}>
-            <BrandMark size={19} color="#FFFFFF" />
+            <BrandMark size={19} color={theme.heroInk} />
           </MotionBrandBadge>
         ) : (
           <BrandMark size={28} color={theme.brandText} />
         )}
         <Text style={{ color: theme.ink, fontSize: 19, fontWeight: '800' }}>循阶</Text>
       </View>
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 24 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 12 }}>
         <Text accessibilityRole="header" style={{ color: theme.brandInk, fontSize: 16, fontWeight: '700', letterSpacing: 2 }}>
           每一步，都在筑高
         </Text>
-        <MotionCompletionHalo size={220} reducedMotion={reduced}>
-          <GlacierCompletionArt floors={floors} size={220} fresh sound />
+        <MotionCompletionHalo size={artSize} reducedMotion={reduced}>
+          <GlacierCompletionArt floors={floors} size={artSize} fresh sound />
         </MotionCompletionHalo>
         <View
           style={{ alignItems: 'center', gap: 8 }}
@@ -79,21 +81,22 @@ export function CompletionCelebration({
           }
         >
           <Text style={{ ...typography.title, color: theme.ink, textAlign: 'center' }}>
-            {preview ? '一步一步，筑起一栋楼' : `你又向上了 ${floors} 层`}
+            {preview ? previewHeadline : `你又向上了 ${floors} 层`}
           </Text>
           <Text style={{ ...typography.body, color: theme.inkSoft, textAlign: 'center' }}>
             {preview ? '示例效果 · 不生成训练记录' : `累计爬升 ${Math.round(ascentM)} 米 · 成绩已保存`}
           </Text>
         </View>
-      </View>
+      </ScrollView>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={preview ? '结束结算预览' : '查看本次成绩'}
         onPress={() => doneRef.current()}
-        style={{ minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.md, backgroundColor: theme.brand }}
+        style={{ minHeight: 54, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.md, backgroundColor: action.fill }}
       >
-        <Text style={{ ...typography.control, color: theme.onBrand }}>{preview ? '结束预览' : '查看成绩'}</Text>
+        <Text style={{ ...typography.control, color: action.ink }}>{preview ? '结束预览' : '查看成绩'}</Text>
       </Pressable>
     </View>
+    </Modal>
   )
 }

@@ -78,6 +78,8 @@ export interface FusionWorkoutApi {
   /** 结束训练并保存，返回训练 id；没有任何有效轮次时返回 undefined（不保存）。 */
   finish(): Promise<string | undefined>
   discard(): Promise<void>
+  /** Explicit escape hatch after a save failure without a durable result. */
+  abandonUnsaved(): void
   retry(): void
 }
 
@@ -559,6 +561,25 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
 
   const retry = useCallback(() => setAttempt(value => value + 1), [])
 
+  const abandonUnsaved = useCallback(() => {
+    closedRef.current = true
+    const workoutId = workoutIdRef.current
+    const voice = voiceRef.current
+    voiceRef.current = undefined
+    const abandoning = checkpointWriteRef.current.then(async () => {
+      forgetUnsavedCheckpoint(workoutId)
+      try {
+        const stored = await loadFusionCheckpoint()
+        if (stored?.workoutId === workoutId) await saveFusionCheckpoint(null)
+      } catch { /* Storage is already failing. Do not block explicit exit. */ }
+    })
+    pendingFusionCleanup = Promise.all([
+      abandoning,
+      stopSensors(),
+      voice?.dispose().catch(() => undefined),
+    ]).then(() => undefined)
+  }, [stopSensors])
+
   const calorieEstimate = snapshot ? calorieTrackerRef.current?.estimate(snapshot, rounds, prefsRef.current?.bodyWeightKg) : undefined
   const calories = calorieEstimate ? calorieDisplayValue(calorieEstimate.kilocalories) :
     snapshot ? liveWorkoutMetrics(snapshot, rounds, prefsRef.current?.bodyWeightKg).calories : 0
@@ -566,6 +587,6 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
   return {
     coach: coachRef.current, status, error, warning: captureGapWarning || sensorWarning || evidenceWarning || warning, snapshot, rounds, template, calories, calorieEstimate,
     calorieProfile: calorieTrackerRef.current?.profile, workoutId: workoutIdRef.current, canSaveLater,
-    markFloor, undoMark, markTop, nextRound, finish, discard, retry,
+    markFloor, undoMark, markTop, nextRound, finish, discard, abandonUnsaved, retry,
   }
 }

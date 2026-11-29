@@ -4,7 +4,7 @@ import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg'
 import { useAppearance } from '../appearance'
 import { hydrateAppearance, saveAppearance } from '../services/appearance'
 import { APPEARANCE_MODE_LABELS, SKIN_CATALOG, type AppearanceMode } from '../skin-catalog'
-import { getTheme, isLargeText, sport, typography, useTheme, useThemeStyles, type Theme } from '../theme'
+import { getTheme, sport, typography, useTheme, useThemeStyles, type Theme } from '../theme'
 import { triggerHaptic } from '../services/preferences'
 import { NativeChoice } from './native-choice'
 import { MotionRingLogoOrb } from './motion-ring-graphics'
@@ -50,7 +50,7 @@ export function AppearanceModeControl() {
   const appearance = useAppearance()
   const { error, saving, skinId } = appearance
   const readFailed = error === 'read'
-  const twoColumns = isLargeText(fontScale) || width < 340
+  const twoColumns = Math.round(fontScale * 100) >= 125 || width < 360
   const activeSkin = SKIN_CATALOG.find(item => item.id === skinId) ?? SKIN_CATALOG[0]
   const resolvedMode = theme.isDark ? 'dark' : 'light'
 
@@ -65,6 +65,7 @@ export function AppearanceModeControl() {
         </View>
         <NativeChoice<AppearanceMode>
           testID="appearance-mode"
+          accessibilityLabel="显示模式"
           value={appearance.mode}
           options={modeOptions}
           disabled={readFailed}
@@ -143,14 +144,12 @@ export function AppearanceModeControl() {
                   >
                     {skin.name}
                   </Text>
-                  {isDefaultBrand ? (
-                    <View style={[styles.defaultTag, { backgroundColor: selected ? theme.brand : theme.surfaceSoft }]}>
-                      <Text style={[styles.defaultTagText, { color: selected ? theme.onBrand : theme.brandText }]}>
-                        默认
-                      </Text>
-                    </View>
-                  ) : null}
                 </View>
+                {isDefaultBrand ? (
+                  <View pointerEvents="none" style={[styles.defaultTag, { backgroundColor: selected ? theme.brand : theme.surfaceSoft }]}>
+                    <Text style={[styles.defaultTagText, { color: selected ? theme.onBrand : theme.brandText }]}>默认</Text>
+                  </View>
+                ) : null}
               </Pressable>
             )
           })}
@@ -246,6 +245,9 @@ const makeStyles = (theme: Theme) =>
       flexWrap: 'wrap',
     },
     defaultTag: {
+      position: 'absolute',
+      right: 4,
+      top: 4,
       paddingHorizontal: 5,
       paddingVertical: 1,
       borderRadius: 999,

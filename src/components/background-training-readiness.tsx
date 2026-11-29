@@ -19,17 +19,28 @@ export function BackgroundTrainingReadiness({ compact = false, grouped = false, 
 }) {
   const theme = useTheme()
   const [status, setStatus] = useState<BackgroundTrainingStatus | null>(null)
+  const [reading, setReading] = useState(true)
+  const [readError, setReadError] = useState('')
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
   const mounted = useRef(true)
   const lastJournalKey = useRef('')
+  const readSeq = useRef(0)
 
   const refresh = async () => {
+    const request = ++readSeq.current
+    setReading(true)
+    setReadError('')
     try {
       const next = await getBackgroundTrainingStatus()
-      if (mounted.current) { setStatus(next); setError('') }
+      if (mounted.current && request === readSeq.current) setStatus(next)
     } catch {
-      if (mounted.current) setError('未能读取锁屏采集设置，请在系统中检查循阶的电池权限。')
+      if (mounted.current && request === readSeq.current) {
+        setStatus(null)
+        setReadError('未能读取锁屏采集设置，请重试或在系统中检查循阶权限。')
+      }
+    } finally {
+      if (mounted.current && request === readSeq.current) setReading(false)
     }
   }
 
@@ -39,7 +50,7 @@ export function BackgroundTrainingReadiness({ compact = false, grouped = false, 
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void refresh()
     })
-    return () => { mounted.current = false; subscription.remove() }
+    return () => { mounted.current = false; ++readSeq.current; subscription.remove() }
   }, [])
 
   useEffect(() => {
@@ -75,8 +86,16 @@ export function BackgroundTrainingReadiness({ compact = false, grouped = false, 
   if (status && !status.supported) return compact ? null : (
     <Text style={{ color: theme.mutedStrong, fontSize: 13, lineHeight: 20 }}>当前运行环境不支持锁屏采集，请保持训练页面在前台。</Text>
   )
-  if (compact && status?.batteryOptimizationIgnored && !error) return null
-  if (!status && !error) return null
+  if (compact && status?.batteryOptimizationIgnored && !error && !reading) return null
+  if (!status) return (
+    <View style={{ gap: 8 }}>
+      {reading ? <Text accessibilityLiveRegion="polite" style={{ color: theme.mutedStrong, fontSize: 13, lineHeight: 20 }}>正在读取锁屏采集设置…</Text> : null}
+      {readError ? <>
+        <Text accessibilityRole="alert" style={{ color: theme.redInk, fontSize: 13, lineHeight: 20 }}>{readError}</Text>
+        <Button title="重试读取权限" variant="secondary" onPress={() => void refresh()} />
+      </> : null}
+    </View>
+  )
 
   if (grouped) return <View>
     {([

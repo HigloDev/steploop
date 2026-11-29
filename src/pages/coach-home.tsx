@@ -3,7 +3,7 @@ import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'r
 import { UIIcon, resolveUIIconName } from '../components/ui-icon'
 import { TrackedImage } from '../components/tracked-image'
 import { MainTabScreen } from '../navigation/types'
-import { Button, Card, Pill } from '../components/ui'
+import { Button, Card, Pill, useReduceMotion } from '../components/ui'
 import { Disclosure } from '../components/disclosure'
 import { FlowSheet } from '../components/flow-sheet'
 import { CoachMessage, CoachPage, CoachSection, CoachText, WeightTrend, displayDate, minutesText, todayKey, useCoachData } from '../components/coach-ui'
@@ -11,6 +11,7 @@ import {
   COACH_COURSES, activeEnrollment, addDays, courseById, endDate, habitLesson, latestWeight,
   nextSession, sessionProgress, weekStart, weeklySummary, weightGoalReached,
 } from '../core/coach'
+import type { CoachEnrollment } from '../core/coach'
 import { setEnrollmentStatus } from '../services/coach-storage'
 import { getCourseIconAccent, getThemeSkinId, isLargeText, isMotionRing, skinTypography, sport, useTheme } from '../theme'
 import { getThemeStairwell } from '../skin-assets'
@@ -22,6 +23,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   const t = useTheme(), data = useCoachData(navigation)
   const skinId = getThemeSkinId(t)
   const motionRing = isMotionRing(t)
+  const reduced = useReduceMotion()
   const mode = t.isDark ? 'dark' : 'light'
   const stairwellSource = getThemeStairwell(skinId, mode)
   const [busy, setBusy] = useState(false)
@@ -29,12 +31,14 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   const lock = useRef(false)
   const s = data.state, today = todayKey()
   const e = s ? activeEnrollment(s) : undefined
+  const expired = !!e && endDate(e) < today
   const summary = s && e ? weeklySummary(s, e, today) : undefined
   const next = s && e ? nextSession(s, e, today) : undefined
   const recent = s ? latestWeight(s, today) : undefined
   const { fontScale, width } = useWindowDimensions()
   const largeText = isLargeText(fontScale)
   const showWatermark = !largeText && width >= 340
+  const narrowText = width / fontScale < 285
 
   const introduction = (
     <View style={[
@@ -56,7 +60,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
       },
     ]}>
       {motionRing ? (
-        <MotionHeroSurfaceArt variant="coach" />
+        <MotionHeroSurfaceArt variant="coach" showRing={showWatermark} />
       ) : showWatermark ? (
         <View
           pointerEvents="none"
@@ -84,11 +88,27 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   )
 
   const status = async (id: string, value: 'active' | 'paused' | 'completed' | 'maintaining') => {
-    if (lock.current) return
-    lock.current = true; setBusy(true)
-    try { data.setState(await setEnrollmentStatus(id, value, Date.now())) } catch (err) {
+    if (lock.current) return false
+    lock.current = true; setBusy(true); data.setError('')
+    try {
+      data.setState(await setEnrollmentStatus(id, value, Date.now()))
+      return true
+    } catch (err) {
       data.setError(err instanceof Error ? err.message : '操作未保存，请重试。')
+      return false
     } finally { lock.current = false; setBusy(false) }
+  }
+
+  const confirmStageEnd = (stage: CoachEnrollment, startNew: boolean) => {
+    Alert.alert(startNew ? '结束旧阶段，开启新阶段？' : '结束这一阶段？',
+      '已保存的训练、称重和复盘都保留。结束后可另订计划。', [
+        { text: '取消', style: 'cancel' },
+        { text: startNew ? '结束并设置新计划' : '结束并保留记录', style: 'destructive', onPress: () => {
+          void status(stage.id, 'completed').then(saved => {
+            if (saved && startNew) navigation.navigate('CoachGoal', { courseId: stage.courseId })
+          })
+        } },
+      ])
   }
 
   const weekSessions = s && e
@@ -96,6 +116,36 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
     : []
 
   const otherEnrollments = s ? [...s.enrollments].filter(v => v.status === 'paused' || v.status === 'completed').reverse() : []
+  const pausedEnrollments = otherEnrollments.filter(stage => stage.status === 'paused')
+  const recentOther = e ? otherEnrollments : otherEnrollments.filter(stage => stage.status === 'completed')
+  const stages = (title: string, items: CoachEnrollment[]) => items.length && s ? (
+    <CoachSection card title={title} meta={`${items.length} 个阶段`} stackHeader={narrowText}>
+      {items.map((v, idx) => {
+        const paused = v.status === 'paused'
+        const ended = endDate(v) < today
+        return <View key={v.id} style={{
+          gap: 8, paddingBottom: idx < items.length - 1 ? 12 : 0,
+          borderBottomWidth: idx < items.length - 1 ? StyleSheet.hairlineWidth : 0, borderBottomColor: t.lineSoft,
+        }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <CoachText style={{ fontWeight: '600' }}>{courseById(v.courseId).name}</CoachText>
+            <Pill tone={paused ? 'warn' : 'default'}>{paused ? '已暂停' : '已结束'}</Pill>
+          </View>
+          <CoachText size="small" tone="muted">
+            {v.startedOn} 开始 · 已完成 {s.sessions.filter(session => session.enrollmentId === v.id && sessionProgress(s, session).completed).length} 次课程
+          </CoachText>
+          {paused ? <>
+            {ended ? (
+              <Button title="结束旧阶段，开启新阶段" variant="secondary" disabled={busy} onPress={() => confirmStageEnd(v, true)} />
+            ) : (
+              <Button title={'继续' + courseById(v.courseId).name} variant="secondary" disabled={busy || !!e} onPress={() => void status(v.id, 'active')} />
+            )}
+            {e && !ended ? <CoachText size="caption" tone="muted">先暂停当前课程，即可继续此阶段。</CoachText> : null}
+          </> : null}
+        </View>
+      })}
+    </CoachSection>
+  ) : null
   const weightDelta = e?.courseId === 'weight' && recent && e.targetWeightKg !== undefined
     ? Number((recent.weightKg - e.targetWeightKg).toFixed(1))
     : undefined
@@ -119,7 +169,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
           ]}
         >
           {motionRing ? (
-            <MotionHeroSurfaceArt variant="coach" />
+            <MotionHeroSurfaceArt variant="coach" showRing={showWatermark} />
           ) : showWatermark ? (
             <View
               pointerEvents="none"
@@ -146,45 +196,46 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
                 paddingHorizontal: 10,
                 paddingVertical: 4,
                 borderRadius: 999,
-                backgroundColor: 'rgba(13, 56, 44, 0.72)',
+                backgroundColor: t.brandVisual.heroControlFill,
                 borderWidth: 1,
-                borderColor: '#6FD6A5',
+                borderColor: t.brandVisual.heroControlStroke,
               }}
             >
-              <Text style={{ fontSize: t.fontPill, fontWeight: '600', color: '#A5F5CE' }}>
-                {e.status === 'maintaining' ? '维持阶段' : '正在进行'} · {courseById(e.courseId).name}
+              <Text style={{ fontSize: t.fontPill, fontWeight: '600', color: t.heroInk }}>
+                {expired ? '阶段到期' : e.status === 'maintaining' ? '维持阶段' : '正在进行'} · {courseById(e.courseId).name}
               </Text>
             </View>
           ) : (
             <Pill tone="good">
-              {e.status === 'maintaining' ? '维持阶段' : '正在进行'} · {courseById(e.courseId).name}
+              {expired ? '阶段到期' : e.status === 'maintaining' ? '维持阶段' : '正在进行'} · {courseById(e.courseId).name}
             </Pill>
           )}
           <View style={{ gap: 6, maxWidth: showWatermark ? '76%' : '100%' }}>
             <CoachText size="display" accessibilityRole="header" style={motionRing ? { color: t.heroInk } : undefined}>
-              {next?.date === today ? '今天，按自己的节奏向上' : '今天留给恢复与日常活动'}
+              {expired ? '这一阶段到期了' : next?.date === today ? '今天按自己的节奏' : '今天留给恢复'}
             </CoachText>
             <CoachText size="small" tone="muted" style={motionRing ? { color: t.heroMuted } : undefined}>
-              {next
+              {expired ? '训练、称重和复盘都会保留，你可以结束旧阶段或另订新计划。' : next
                 ? (next.date === today ? `第 ${next.week} 周 · 本次` : `下次 ${displayDate(next.date)}`) +
                   `净上爬 ${minutesText(next.targetMinutes)} 分钟，另含热身、返回和恢复。`
-                : endDate(e) < today
-                  ? '这阶段已到复盘日期。看看记录，再调整后续计划。'
-                  : '本阶段课程已完成，保持舒适的日常活动。'}
+                : '本阶段课程已完成，保持舒适的日常活动。'}
             </CoachText>
           </View>
-          {next ? (
+          {expired ? <>
+            <Button title="开启新阶段" disabled={busy} onPress={() => confirmStageEnd(e, true)} />
+            <Button title="结束旧阶段" variant="secondary" disabled={busy} onPress={() => confirmStageEnd(e, false)} />
+          </> : next ? (
             <Button
               title={next.date === today ? '查看并开始今日课程' : '查看下次课程'}
               style={motionRing ? { backgroundColor: t.heroAccent } : undefined}
-              labelStyle={motionRing ? { color: '#041A47' } : undefined}
+              labelStyle={motionRing ? { color: t.heroSurface } : undefined}
               onPress={() => navigation.navigate('CoachSession', { sessionId: next.id })}
             />
           ) : (
             <Button
               title="调整后续计划"
               style={motionRing ? { backgroundColor: t.heroAccent } : undefined}
-              labelStyle={motionRing ? { color: '#041A47' } : undefined}
+              labelStyle={motionRing ? { color: t.heroSurface } : undefined}
               onPress={() => navigation.navigate('CoachGoal', { courseId: e.courseId, enrollmentId: e.id })}
             />
           )}
@@ -195,12 +246,13 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
           <CoachSection
             card
             title="体重与阶段趋势"
+            stackHeader={narrowText}
             right={
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="记录体重或查看全部趋势"
                 onPress={() => navigation.navigate('CoachRecords', { tab: 'weight' })}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 36, opacity: pressed ? sport.opacity.pressed : 1 })}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 48, minHeight: 48, opacity: pressed ? sport.opacity.pressed : 1 })}
               >
                 <CoachText size="small" tone="accent" style={{ fontWeight: '600' }}>记录体重</CoachText>
                 <UIIcon name="chevron-right" size={16} color={t.brandText} />
@@ -228,7 +280,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               {displayDate(endDate(e))} 阶段复盘{recent ? ` · 最近称重 ${recent.date}（起始 ${e.initialWeightKg} 公斤）` : ''}
             </CoachText>
             <WeightTrend readings={s.weighIns.filter(w => w.date >= e.startedOn && w.date <= today)} target={e.targetWeightKg} />
-            {e.status !== 'maintaining' && e.goalMode === 'lose' && weightGoalReached(s, e, today) ? (
+            {!expired && e.status !== 'maintaining' && e.goalMode === 'lose' && weightGoalReached(s, e, today) ? (
               <Button title="近期均重达到目标，转入维持" disabled={busy} onPress={() => void status(e.id, 'maintaining')} />
             ) : null}
           </CoachSection>
@@ -244,7 +296,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
                 accessibilityRole="button"
                 accessibilityLabel="做一次本周复盘"
                 onPress={() => navigation.navigate('CoachReview', { enrollmentId: e.id })}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 36, opacity: pressed ? sport.opacity.pressed : 1 })}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 48, minHeight: 48, opacity: pressed ? sport.opacity.pressed : 1 })}
               >
                 <CoachText size="small" tone="accent" style={{ fontWeight: '600' }}>本周复盘</CoachText>
                 <UIIcon name="chevron-right" size={16} color={t.brandText} />
@@ -262,8 +314,9 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               {motionRing ? (
                 <MotionRingArc
                   progress={summary.planned > 0 ? summary.completed / summary.planned : 0}
-                  size={56}
+                  size={Math.max(64, Math.ceil(60 * fontScale))}
                   strokeWidth={5.5}
+                  reducedMotion={reduced}
                   center={
                     <Text style={{ fontSize: 13, fontWeight: '700', color: t.brandText, fontVariant: ['tabular-nums'] }}>
                       {summary.planned > 0 ? `${Math.min(100, Math.round((summary.completed / summary.planned) * 100))}%` : '0%'}
@@ -456,6 +509,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
           </Disclosure>
         </View>
       </> : <>
+        {stages('继续已暂停的阶段', pausedEnrollments)}
         {/* 未报名状态：干净的课程目录（去除了冗余的重复体重按钮） */}
         <CoachSection title="选择课程" meta="一次专注一个阶段">
           {COACH_COURSES.map((course, index) => {
@@ -515,33 +569,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
         </View>
       </>}
 
-      {otherEnrollments.length ? (
-        <CoachSection card title="我的其他阶段" meta={`${otherEnrollments.length} 个阶段`}>
-          {otherEnrollments.map((v, idx) => (
-            <View
-              key={v.id}
-              style={{
-                gap: 8,
-                paddingBottom: idx < otherEnrollments.length - 1 ? 12 : 0,
-                borderBottomWidth: idx < otherEnrollments.length - 1 ? StyleSheet.hairlineWidth : 0,
-                borderBottomColor: t.lineSoft,
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <CoachText style={{ fontWeight: '600' }}>{courseById(v.courseId).name}</CoachText>
-                <Pill tone={v.status === 'paused' ? 'warn' : 'default'}>{v.status === 'paused' ? '已暂停' : '已结束'}</Pill>
-              </View>
-              <CoachText size="small" tone="muted">
-                {v.startedOn} 开始 · 已完成 {s.sessions.filter(session => session.enrollmentId === v.id && sessionProgress(s, session).completed).length} 次课程
-              </CoachText>
-              {v.status === 'paused' ? (
-                <Button title={'继续' + courseById(v.courseId).name} variant="secondary" disabled={busy || !!e} onPress={() => void status(v.id, 'active')} />
-              ) : null}
-            </View>
-          ))}
-          {e ? <CoachText size="caption" tone="muted">先暂停当前课程，即可继续其他阶段。</CoachText> : null}
-        </CoachSection>
-      ) : null}
+      {stages(e ? '我的其他阶段' : '已结束的阶段', recentOther)}
     </> : null}
 
     {e ? (
@@ -576,10 +604,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
           disabled={busy}
           onPress={() => {
             setManageOpen(false)
-            Alert.alert('结束这一阶段？', '课程会移入已结束列表，历史记录继续保留。你仍可以开始新的阶段。', [
-              { text: '取消', style: 'cancel' },
-              { text: '结束并保留记录', style: 'destructive', onPress: () => void status(e.id, 'completed') },
-            ])
+            confirmStageEnd(e, false)
           }}
         />
       </FlowSheet>

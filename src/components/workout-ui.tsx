@@ -4,7 +4,7 @@
 // - HoldToConfirm：长按确认按钮（结束训练防误触，含可见长按进度填充与减少动态适配）
 // - MiniStat：底部小指标
 
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert, AppState, Pressable, StyleSheet, Text, View, ViewStyle, useWindowDimensions } from 'react-native'
 import Animated, {
   Easing,
@@ -54,12 +54,14 @@ export const FloorRuler = memo(function FloorRuler({
   topFloor,
   estimated = false,
   compact = false,
+  calibration = false,
 }: {
   startFloor: number
   currentFloor: number
   topFloor?: number
   estimated?: boolean
   compact?: boolean
+  calibration?: boolean
 }) {
   const theme = useTheme()
   const P = getWorkoutPalette(theme)
@@ -67,8 +69,8 @@ export const FloorRuler = memo(function FloorRuler({
   const reduced = useReduceMotion()
   const index = getFloorTransitionCount(startFloor, currentFloor)
   const end = topFloor === undefined ? index : getFloorTransitionCount(startFloor, topFloor)
-  const tickSpacing = compact ? 25 : 29
-  const height = tickSpacing * 5 + 4
+  const tickSpacing = calibration ? 23 : compact ? 25 : 29
+  const height = tickSpacing * (calibration ? 3.5 : 5) + 4
   const center = height / 2
   const rulerWidth = compact ? 82 : 96
   const offset = useSharedValue(index)
@@ -92,7 +94,10 @@ export const FloorRuler = memo(function FloorRuler({
   const motionRing = isMotionRing(theme)
   const activeColor = estimated ? P.estimate : P.brandInk
   const ringEnd = estimated ? P.estimate : theme.isDark ? theme.brandVisual.ringEnd : theme.brand
-  const ringStart = estimated ? P.estimate : theme.isDark ? theme.brandVisual.ringStart : '#3388FF'
+  const ringStart = estimated ? P.estimate : theme.isDark ? theme.brandVisual.ringStart : theme.brandText
+  const rulerId = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const guideId = `ruler-guide-${rulerId}`
+  const glowId = `ruler-glow-${rulerId}`
 
   return (
     <View
@@ -113,6 +118,7 @@ export const FloorRuler = memo(function FloorRuler({
       />
       <Animated.View style={[StyleSheet.absoluteFill, scroll]}>
         {ticks.map(tick => {
+          if (calibration && Math.abs(tick - index) > 1) return null
           const major = tick === 0 || (topFloor !== undefined && tick === end) || tick % 5 === 0 || Math.abs(tick - index) <= 2
           const color = tick <= index ? P.inkSoft : P.muted
           return (
@@ -133,23 +139,23 @@ export const FloorRuler = memo(function FloorRuler({
       <Svg width={rulerWidth} height={18} style={[rulerStyles.guide, { top: center - 9 }]}>
         {motionRing ? (
           <Defs>
-            <LinearGradient id="mrRulerGuide" x1="0" y1="0" x2="1" y2="0">
+            <LinearGradient id={guideId} x1="0" y1="0" x2="1" y2="0">
               <Stop offset="0%" stopColor={ringStart} />
               <Stop offset="100%" stopColor={ringEnd} />
             </LinearGradient>
-            <RadialGradient id="mrRulerGlow" cx="50%" cy="50%" r="50%">
+            <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
               <Stop offset="0%" stopColor={theme.brandVisual.ringGlow} stopOpacity={theme.isDark ? 0.65 : 0.35} />
               <Stop offset="100%" stopColor={theme.brandVisual.ringGlow} stopOpacity={0} />
             </RadialGradient>
           </Defs>
         ) : null}
-        {motionRing && !reduced && !estimated ? <Circle cx={6} cy={9} r={8} fill="url(#mrRulerGlow)" /> : null}
+        {motionRing && !reduced && !estimated ? <Circle cx={6} cy={9} r={6} fill={`url(#${glowId})`} /> : null}
         <Line
           x1={6}
           x2={rulerWidth - 5}
           y1={9}
           y2={9}
-          stroke={motionRing && !estimated ? 'url(#mrRulerGuide)' : activeColor}
+          stroke={motionRing && !estimated ? `url(#${guideId})` : activeColor}
           strokeWidth={motionRing ? 3 : 2.5}
           strokeLinecap="round"
           strokeDasharray={estimated ? '4 3' : undefined}
@@ -174,10 +180,12 @@ export const PhaseStatusBar = memo(function PhaseStatusBar({
   tone,
   text,
   extra,
+  compact = false,
 }: {
   tone: 'info' | 'good' | 'warn'
   text: string
   extra?: string
+  compact?: boolean
 }) {
   const { palette: P, styles } = useWorkoutStyles()
   const color = tone === 'good' ? P.good : tone === 'warn' ? P.warn : P.inkSoft
@@ -190,7 +198,7 @@ export const PhaseStatusBar = memo(function PhaseStatusBar({
       accessibilityLabel={extra ? `${text}，${extra}` : text}
     >
       <View style={[styles.statusDot, { backgroundColor: color }]} />
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={[{ flex: 1, gap: 2 }, compact && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, alignItems: 'baseline' }]}>
         <Text style={styles.statusText}>{text}</Text>
         {extra ? <Text style={styles.statusExtra}>{extra}</Text> : null}
       </View>
@@ -231,30 +239,40 @@ export const HoldToConfirm = memo(function HoldToConfirm({
   const reduced = useReduceMotion()
   const progress = useSharedValue(0)
   const [holding, setHolding] = useState(false)
+  const pressedRef = useRef(false)
   const mountedRef = useRef(true)
   const alertOpenRef = useRef(false)
   const alertTokenRef = useRef(0)
-  const hasAccessibilityAlert = Boolean(accessibilityAlert)
-  const fill = useAnimatedStyle(() => ({ width: `${progress.get() * 100}%` }))
+  const fill = useAnimatedStyle(() => {
+    const value = progress.get()
+    return { width: `${value * 100}%`, opacity: value > 0 ? 1 : 0 }
+  })
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      pressedRef.current = false
+      cancelAnimation(progress)
+      progress.set(0)
       alertOpenRef.current = false
       alertTokenRef.current += 1
     }
-  }, [])
+  }, [progress])
 
   useEffect(() => {
-    if (!hasAccessibilityAlert || !AppState?.addEventListener) return
+    if (!AppState?.addEventListener) return
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') return
+      pressedRef.current = false
+      setHolding(false)
+      cancelAnimation(progress)
+      progress.set(0)
       alertOpenRef.current = false
       alertTokenRef.current += 1
     })
     return () => subscription?.remove?.()
-  }, [hasAccessibilityAlert])
+  }, [progress])
 
   const confirm = () => {
     if (!mountedRef.current) return
@@ -309,6 +327,10 @@ export const HoldToConfirm = memo(function HoldToConfirm({
   }
 
   const start = () => {
+    if (AppState?.currentState && AppState.currentState !== 'active') return
+    pressedRef.current = true
+    cancelAnimation(progress)
+    progress.set(0)
     setHolding(true)
     // Reduce Motion 开启时不触发瞬间跳满 100% 的填充条，改为稳态按压色 + 文案反馈，
     // 仍严格由 Pressable 真实长按计时器（delayLongPress）授权触发。
@@ -318,6 +340,7 @@ export const HoldToConfirm = memo(function HoldToConfirm({
   }
 
   const stop = () => {
+    pressedRef.current = false
     setHolding(false)
     cancelAnimation(progress)
     progress.set(reduced ? 0 : withTiming(0, { duration: 160 }))
@@ -347,7 +370,11 @@ export const HoldToConfirm = memo(function HoldToConfirm({
       onPressIn={start}
       onPressOut={stop}
       delayLongPress={holdMs}
-      onLongPress={confirm}
+      onLongPress={() => {
+        if (!pressedRef.current) return
+        pressedRef.current = false
+        confirm()
+      }}
       style={[
         styles.hold,
         tone === 'accent' && { borderColor: P.brandInk },
@@ -362,7 +389,7 @@ export const HoldToConfirm = memo(function HoldToConfirm({
         style={[
           styles.holdFill,
           tone === 'danger' && { backgroundColor: P.dangerFill },
-          tone === 'primary' && { backgroundColor: P.brandPressed },
+          tone === 'primary' && { backgroundColor: P.brandPressed, borderRightColor: P.onBrand, borderRightWidth: 2 },
           fill,
         ]}
       />
@@ -405,7 +432,7 @@ export const MiniStat = memo(function MiniStat({
       accessibilityLabel={`${label} ${value}`}
     >
       <Text
-        style={[styles.miniValue, compact && { fontSize: 22 }, accent && { color: P.brandInk }]}
+        style={[styles.miniValue, compact && { fontSize: 22, lineHeight: 28 }, accent && { color: P.brandInk }]}
         numberOfLines={1}
         adjustsFontSizeToFit
       >
@@ -459,6 +486,6 @@ const makeStyles = (P: WorkoutPalette) =>
     holdFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: P.surfaceHigh },
     holdText: { ...typography.control, color: P.inkSoft },
     mini: { flex: 1, alignItems: 'center' },
-    miniValue: { ...typography.digits, color: P.ink, fontSize: 25 },
-    miniLabel: { ...typography.caption, color: P.muted, marginTop: 4 },
+    miniValue: { ...typography.digits, color: P.ink, fontSize: 25, lineHeight: 32, includeFontPadding: false },
+    miniLabel: { ...typography.caption, color: P.muted, marginTop: 4, includeFontPadding: false },
   })

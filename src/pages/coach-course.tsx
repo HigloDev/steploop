@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { Alert, Linking, View } from 'react-native'
 import { RootStackScreen } from '../navigation/types'
 import { Button, Pill } from '../components/ui'
@@ -12,6 +12,8 @@ export default function CoachCourse({ navigation, route }: RootStackScreen<'Coac
   const t = useTheme()
   const course = courseById(route.params.courseId), data = useCoachData(navigation)
   const current = data.state ? activeEnrollment(data.state) : undefined
+  const [linkError, setLinkError] = useState('')
+  const enrollmentDisabled = !data.state || !!data.error
   const iconAccent = getCourseIconAccent(t, course.id)
   const enroll = () => {
     const open = () => navigation.navigate('CoachGoal', { courseId: course.id })
@@ -37,7 +39,12 @@ export default function CoachCourse({ navigation, route }: RootStackScreen<'Coac
       {current?.courseId === course.id ? (
         <Button title="回到正在进行的课程" onPress={() => navigation.navigate('Main', { screen: 'Coach' })} />
       ) : (
-        <Button title={course.id === 'weight' ? '设定目标，开始体重管理' : '安排我的第一周'} disabled={!data.state || !!data.error} onPress={enroll} />
+        <View style={{ gap: 6 }}>
+          <Button title={course.id === 'weight' ? '设定目标，开始体重管理' : '安排我的第一周'} disabled={enrollmentDisabled} onPress={enroll} />
+          {enrollmentDisabled ? <CoachText size="caption" tone="muted">
+            {data.loading ? '正在读取现有课程，读取完成后可继续。' : '没能确认现有课程，请先重新加载。'}
+          </CoachText> : null}
+        </View>
       )}
     </View>
     <CoachSection card title="课程会陪你做什么">
@@ -53,7 +60,11 @@ export default function CoachCourse({ navigation, route }: RootStackScreen<'Coac
     </CoachSection>
     <CoachSection card title="课程依据">
       <CoachText size="small" tone="muted">{course.source}。课程名称、周期和界面安排为循阶设计。</CoachText>
-      <Button title="阅读原始资料" variant="secondary" onPress={() => void Linking.openURL(course.url).catch(() => data.setError('资料链接暂时无法打开，请稍后重试。'))} />
+      <Button title="阅读原始资料" variant="secondary" onPress={() => {
+        setLinkError('')
+        void Linking.openURL(course.url).catch(() => setLinkError('资料链接暂时无法打开，请稍后重试。'))
+      }} />
+      {linkError ? <CoachText tone="error" size="small" accessibilityRole="alert">{linkError}</CoachText> : null}
     </CoachSection>
   </CoachPage>
 }

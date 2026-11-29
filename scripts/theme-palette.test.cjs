@@ -32,6 +32,7 @@ vm.runInNewContext(ts.transpileModule(source, {
 }).outputText, context)
 const { useTheme, useWorkoutPalette, workoutPalettes, light, dark } = context.exports
 const { getTheme, getWorkoutPalette, getPosterPalette, getThemeKey, getThemeSkinId, getThemeStyles } = context.exports
+const { getDockSelectionPaint } = context.exports
 
 test('130 percent accessibility layout accepts the Android float32 font-scale value', () => {
   const native130 = new Float32Array([1.3])[0]
@@ -53,6 +54,10 @@ function rgb255(hex) {
 function rgbDistance(a, b) {
   const pa = rgb255(a), pb = rgb255(b)
   return Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2])
+}
+function blend(color, base, weight) {
+  const a = rgb255(color), b = rgb255(base)
+  return '#' + a.map((v, i) => Math.round(v * weight + (1 - weight) * b[i]).toString(16).padStart(2, '0')).join('')
 }
 function luminance(hex) {
   return rgb(hex).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -205,6 +210,17 @@ for (const skin of catalog.SKIN_CATALOG) for (const mode of ['light', 'dark']) {
     assert.ok(rgbDistance(p.brandPressed, p.brand) >= 25, `${skin.id}/${mode}: HoldToConfirm progress fill contrast step too small`)
     readable(p.onBrand, p.brandPressed, 'held finish button')
     readable(p.danger, p.dangerFill, 'held discard button')
+    if (luminance(p.onBrand) <= 0.5) assert.ok(luminance(p.brandPressed) < luminance(p.brand), 'bright-primary progress darkens the fill')
+    readable(theme.mutedStrong, theme.cardSoft, 'unselected trend bar', 3)
+    readable(theme.brandText, theme.cardSoft, 'selected trend bar', 3)
+    const active = getDockSelectionPaint(theme)
+    readable(active.ink, active.fill, 'active dock label')
+    readable(active.stroke, active.fill, 'active dock outline against its fill', 3)
+    for (const underneath of ['#000000', '#FFFFFF']) {
+      const dockSurface = blend(theme.card, underneath, theme.glass.dockOpacity)
+      readable(theme.mutedStrong, dockSurface, 'inactive dock label')
+      readable(active.stroke, dockSurface, 'active dock outline against the dock', 3)
+    }
     for (const text of ['ink', 'muted', 'orange']) readable(poster[text], poster.background, `poster ${text}`)
     for (const name of ['amber', 'red', 'info']) readable(theme[`${name}Ink`], theme[`${name}Soft`], `${name} message`)
   })

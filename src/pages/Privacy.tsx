@@ -157,7 +157,7 @@ export default function PrivacyScreen({ route }: RootStackScreen<'Privacy'>) {
 function PrivacySection({ title, summary, children }: { title: string; summary: string; children: React.ReactNode }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
-  return <View style={[{ borderRadius: 20, marginBottom: 8, paddingHorizontal: 18 }, getGlassSurfaceStyle(theme, 'card')]}>
+  return <View style={[getGlassSurfaceStyle(theme, 'card'), { borderRadius: 20, marginBottom: 8, paddingHorizontal: 18 }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${title}，查看完整协议`} accessibilityState={{ expanded: open }}
       accessibilityHint="点开查看完整协议正文" onPress={() => setOpen(value => !value)} style={{ flexDirection: 'row', paddingVertical: 12, minHeight: 62, alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1 }}>

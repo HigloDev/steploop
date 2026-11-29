@@ -28,7 +28,6 @@ import { loadFusionCheckpoint } from '../services/building-storage'
 import { Button, EmptyState, Notice } from '../components/ui'
 import {
   getHistoryFilterPaint,
-  isLargeText,
   sport,
   Theme,
   typography,
@@ -99,6 +98,7 @@ function dayKey(ts: number): string {
 }
 
 function formatDayHeading(ts: number): { main: string; tag: string } {
+  if (!ts || !Number.isFinite(ts)) return { main: '未知日期', tag: '' }
   const date = new Date(ts)
   const main = `${date.getMonth() + 1}月${date.getDate()}日`
   const now = new Date()
@@ -266,7 +266,7 @@ const HistoryCardRow = memo(function HistoryCardRow({
           {heading.tag ? <Text style={styles.dateHeadingTag}>{heading.tag}</Text> : null}
         </View>
       ) : null}
-      <View style={[styles.card, getGlassSurfaceStyle(theme, 'card')]}>
+      <View style={[getGlassSurfaceStyle(theme, 'card'), styles.card]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${card.title}，${dateText(card.sortAt)}，${card.metricsLine}，${card.statusText}`}
@@ -296,7 +296,7 @@ const HistoryCardRow = memo(function HistoryCardRow({
               </Text>
             </View>
             <View style={styles.cardMetaRow}>
-              <Text style={styles.cardMetrics} numberOfLines={1}>{card.metricsLine}</Text>
+              <Text style={styles.cardMetrics}>{card.metricsLine}</Text>
               {clock ? <Text style={styles.cardTime}>{clock}</Text> : null}
             </View>
             {card.interrupted || card.statusTone === 'warn' ? (
@@ -323,7 +323,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
   const dockInset = useGlassDockInset()
   const insets = useSafeAreaInsets()
   const { width, fontScale } = useWindowDimensions()
-  const stackedSummary = width < 360 || isLargeText(fontScale)
+  const stackedSummary = width <= 380 || fontScale >= 1.2
 
   const [cards, setCards] = useState<BaseCard[]>([])
   const [filter, setFilter] = useState<Filter>('all')
@@ -477,6 +477,26 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
           </Pressable>
         }
       />
+      {searchOpen ? (
+        <View style={[getGlassSurfaceStyle(theme, 'card'), styles.search]}>
+          <UIIcon name="search" size={20} color={theme.mutedStrong} accessible={false} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="搜索楼栋或日期"
+            placeholderTextColor={theme.mutedStrong}
+            accessibilityLabel="输入楼栋或日期"
+            autoFocus
+            returnKeyType="search"
+            style={styles.searchInput}
+          />
+          {query ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="清空搜索" onPress={() => setQuery('')} style={styles.searchClear}>
+              <UIIcon name="close-circle" size={19} color={theme.mutedStrong} accessible={false} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       <FlatList
         style={styles.flex}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 + dockInset }]}
@@ -524,22 +544,23 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
 
             {archiveNotice ? <Notice>{archiveNotice.text}</Notice> : null}
 
-            {!searchOpen ? (
+            {!searchOpen && !loading && !loadError ? (
               <>
                 {!loading && !loadError ? (
                   <View style={[styles.glassSummaryRow, stackedSummary && styles.glassSummaryRowStacked]}>
                     <MotionPressable
                       accessibilityRole="button"
+                      accessibilityState={{ expanded: trendOpen }}
                       accessibilityLabel={`累计爬升 ${Math.round(totalAscent)} 米，${trendOpen ? '收起' : '展开'}长期趋势`}
                       onPress={() => setTrendOpen(open => !open)}
                       style={[
+                        getGlassSurfaceStyle(theme, 'feature'),
                         styles.glassSummaryMain,
                         !stackedSummary && styles.glassSummaryMainWide,
-                        getGlassSurfaceStyle(theme, 'feature'),
                         { overflow: 'hidden' },
                       ]}
                     >
-                      <MotionCardAccent />
+                      <MotionCardAccent style={styles.summaryWatermark} />
                       <Text style={styles.glassSummaryMainLabel}>累计爬升</Text>
                       <View style={styles.glassSummaryMainValueRow}>
                         <Text style={styles.glassSummaryMainValue} numberOfLines={1} adjustsFontSizeToFit>
@@ -560,9 +581,9 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
 
                     <View
                       style={[
+                        getGlassSurfaceStyle(theme, 'card'),
                         styles.glassSummarySide,
                         !stackedSummary && styles.glassSummarySideWide,
-                        getGlassSurfaceStyle(theme, 'card'),
                       ]}
                     >
                       <StatPair large label="累计完成" value={String(totalCompleted)} unit="次" />
@@ -581,7 +602,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                 >
                   <View style={styles.trendHeader}>
                     <Text style={styles.weekLabel}>长期趋势</Text>
-                    <View style={styles.trendTabs}>
+                    <View style={styles.trendTabs} accessibilityRole="tablist">
                       {TREND_BUCKETS.map(tab => (
                         <Pressable
                           key={tab.key}
@@ -636,32 +657,6 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
               </>
             ) : null}
 
-            {searchOpen ? (
-              <View style={[styles.search, getGlassSurfaceStyle(theme, 'card')]}>
-                <UIIcon name="search" size={20} color={theme.mutedStrong} accessible={false} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="搜索楼栋或日期"
-                  placeholderTextColor={theme.muted}
-                  accessibilityLabel="输入楼栋或日期"
-                  autoFocus
-                  returnKeyType="search"
-                  style={styles.searchInput}
-                />
-                {query ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="清空搜索"
-                    onPress={() => setQuery('')}
-                    style={styles.searchClear}
-                  >
-                    <UIIcon name="close-circle" size={19} color={theme.mutedStrong} />
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
             <View style={styles.listHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>训练记录</Text>
               <Text style={styles.recordCount}>{filtered.length} 条</Text>
@@ -679,7 +674,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
               </Pressable>
             ) : null}
 
-            <View style={styles.filterRow}>
+            <View style={styles.filterRow} accessibilityRole="tablist">
               {FILTERS.map(item => (
                 <Pressable
                   key={item.key}
@@ -773,9 +768,10 @@ const makeStyles = (theme: Theme) => {
       minHeight: 48,
       marginTop: 8,
       marginBottom: 4,
+      marginHorizontal: theme.pagePaddingH,
     },
     searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: theme.ink, fontSize: sport.type.body, paddingVertical: 10 },
-    searchClear: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    searchClear: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
     recordIcon: {
       width: 40,
       height: 44,
@@ -813,8 +809,9 @@ const makeStyles = (theme: Theme) => {
     glassSummaryMainValueRow: { flexDirection: 'row', alignItems: 'baseline', columnGap: 6, flexWrap: 'wrap' },
     glassSummaryMainValue: { ...typography.digits, color: theme.brandText, fontSize: 50, lineHeight: 56, flexShrink: 1 },
     glassSummaryMainUnit: { ...typography.label, color: theme.mutedStrong },
-    glassSummaryLink: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    glassSummaryLinkText: { ...typography.caption, color: theme.brandInk, fontWeight: '600' },
+    summaryWatermark: { width: 58, height: 42, left: 'auto', top: 'auto', opacity: 0.7 },
+    glassSummaryLink: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 24 },
+    glassSummaryLinkText: { ...typography.caption, color: theme.brandInk, fontWeight: '600', flexShrink: 1 },
     glassSummarySide: {
       alignSelf: 'stretch',
       borderRadius: sport.radius.panel,
@@ -870,8 +867,10 @@ const makeStyles = (theme: Theme) => {
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 8,
+      borderWidth: 1,
+      borderColor: 'transparent',
     },
-    filterChipActive: { backgroundColor: filterPaint.fill },
+    filterChipActive: { backgroundColor: filterPaint.fill, borderColor: theme.brandText },
     filterChipText: { color: theme.mutedStrong, fontSize: 14, lineHeight: 21, fontWeight: '600' },
     filterChipTextActive: { color: filterPaint.ink, fontWeight: '700' },
     card: {
@@ -905,6 +904,7 @@ const makeStyles = (theme: Theme) => {
     cardTitle: { ...typography.label, flex: 1, color: theme.ink, fontWeight: '600' },
     cardMetaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'baseline',
       gap: 8,
       paddingRight: 34,

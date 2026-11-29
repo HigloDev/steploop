@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native'
 import Svg, { Circle, Path, Rect } from 'react-native-svg'
@@ -106,7 +106,19 @@ export default function OnboardingScreen({ route }: RootStackScreen<'Onboarding'
     }
   }
 
+  useEffect(() => {
+    const subscription = BackHandler?.addEventListener('hardwareBackPress', () => {
+      if (finishingRef.current) return true
+      if (stepIndex === 0 && !fromSettings) return false
+      if (stepIndex > 0) setStepIndex(index => Math.max(0, index - 1))
+      else navigation.goBack()
+      return true
+    })
+    return () => subscription?.remove()
+  }, [stepIndex, fromSettings, navigation])
+
   const artSize = compact ? 104 : 132
+  const artFrame = artSize + (motionRing ? 14 : 0)
 
   return (
     <View style={styles.page}>
@@ -140,7 +152,7 @@ export default function OnboardingScreen({ route }: RootStackScreen<'Onboarding'
           <View style={styles.stepPill}>
             <Text accessibilityLiveRegion="polite" style={styles.stepLabel}>{`开始之前 · ${stepIndex + 1}/${STEPS.length}`}</Text>
           </View>
-          <View style={[styles.iconWrap, compact && { width: 112, height: 112, marginTop: 14, marginBottom: 18 }]}>
+          <View style={[styles.iconWrap, { width: artFrame, height: artFrame }, compact && { marginTop: 14, marginBottom: 18 }]}>
             {motionRing ? (
               <MotionRingArc
                 progress={(stepIndex + 1) / STEPS.length}
@@ -150,7 +162,7 @@ export default function OnboardingScreen({ route }: RootStackScreen<'Onboarding'
                 center={
                   step.key === 'first-climb' ? (
                     <MotionBrandBadge size={Math.round(artSize * 0.62)}>
-                      <BrandMark size={Math.round(artSize * 0.36)} color="#FFFFFF" />
+                      <BrandMark size={Math.round(artSize * 0.36)} color={theme.heroInk} />
                     </MotionBrandBadge>
                   ) : step.key === 'carry' ? (
                     <CarryIllustration size={Math.round(artSize * 0.72)} accent={theme.brandText} soft={theme.brandSoft} />

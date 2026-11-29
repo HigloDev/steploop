@@ -1,5 +1,5 @@
 /** Explicit development-only visual lab. Never loaded by a release bundle. */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useAppFontsReady } from '../components/app-fonts'
 import { ActivityIndicator, Appearance, Linking, LogBox, View } from 'react-native'
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native'
@@ -8,7 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import MainTabs from '../navigation/MainTabs'
-import { RootStackParamList } from '../navigation/types'
+import type { RootStackParamList, RootStackScreen } from '../navigation/types'
 import Summary from '../pages/Summary'
 import ShareStudio from '../pages/ShareStudio'
 import Privacy from '../pages/Privacy'
@@ -24,7 +24,7 @@ import CoachGoal from '../pages/coach-goal'
 import CoachSession from '../pages/coach-session'
 import CoachRecords from '../pages/coach-records'
 import CoachReview from '../pages/coach-review'
-import { buildSessions, emptyCoachState, localDate, CoachEnrollment } from '../core/coach'
+import { addDays, buildSessions, emptyCoachState, localDate, weekStart, CoachEnrollment } from '../core/coach'
 import { floorAfter } from '../core/floors'
 import { COACH_STORAGE_KEY, COACH_DRAFT_KEY } from '../services/coach-storage'
 import { hydrateAppearance, saveAppearance } from '../services/appearance'
@@ -37,6 +37,7 @@ import { clearPendingTemplate, deleteBuilding, saveBuilding, savePendingTemplate
 import { deleteWorkout, saveWorkout } from '../services/workout-storage'
 import { savePreferences } from '../services/preferences'
 import { agreePrivacy } from '../services/privacy'
+import { exportDiagnosticBundle } from '../services/diagnostics'
 
 const Stack = createNativeStackNavigator<RootStackParamList>()
 const NOW = new Date(2026, 9, 18, 20).getTime()
@@ -73,7 +74,7 @@ async function seed(state: string) {
     await AsyncStorage.removeItem('palou.privacy.agreed.v1')
     await AsyncStorage.removeItem('palou.onboarding.v1')
   }
-  if (state === 'empty' || state === 'weekly-empty') {
+  if (state === 'empty' || state === 'weekly-empty' || state === 'home-empty') {
     // Older lab sessions may have their own IDs. Use a separate empty week
     // rather than deleting records that this fixture did not create.
     clock = NOW + 60 * 86400000
@@ -125,7 +126,7 @@ async function seed(state: string) {
   await saveWorkout({ ...legacy, recognitionVersion: 'motion-v3' })
   }
   // Diagnostic config gets a synthetic reference; actual sensors still run normally.
-  if (state === 'diagnostic') await AsyncStorage.setItem('palou.routes.v3', JSON.stringify([{ id: 'uiqa-route', name: '测试楼梯',
+  if (state.startsWith('diagnostic')) await AsyncStorage.setItem('palou.routes.v3', JSON.stringify([{ id: 'uiqa-route', name: '测试楼梯',
     startFloor: 1, endFloor: 16, carryMode: 'pocket', schemaVersion: 3, createdAt: START, updatedAt: START,
     floorHeightM: 3, totalAscentM: 45, device: { platform: 'android', model: 'synthetic-test-device', system: '14' },
     markers: [], version: 1, status: 'verified', modelVersion: 3,
@@ -143,14 +144,27 @@ async function seed(state: string) {
     status: 'completed', template: building, rounds: [fusionRoundToWorkoutRound(round(15, 1))], bodyWeightKg: 65 }))
   // This entry is native-package gated to .uiqa. All coach data here is synthetic.
   const coachState = emptyCoachState()
-  await AsyncStorage.removeItem(COACH_DRAFT_KEY)
+  const goalDraftKey = COACH_DRAFT_KEY + ':goal:weight:new'
+  const reviewDraftKey = COACH_DRAFT_KEY + ':uiqa-skins-coach:' + weekStart(localDate(NOW))
+  await AsyncStorage.multiRemove([goalDraftKey, reviewDraftKey])
+  if (state === 'coach-goal-corrupt') await AsyncStorage.setItem(goalDraftKey, '{invalid')
+  if (state === 'coach-review-corrupt') await AsyncStorage.setItem(reviewDraftKey, '{invalid')
   if (state.startsWith('coach-') || state === 'summary-coach' || state === 'course-climbing') {
     const enrollment: CoachEnrollment = { id: 'uiqa-skins-coach', courseId: 'weight', status: 'active',
-      startedOn: localDate(NOW), weeks: 24, weekdays: [1, 3, 7], level: 'new',
+      startedOn: state === 'coach-expired' ? addDays(localDate(NOW), -175) : localDate(NOW),
+      weeks: state === 'coach-expired' ? 12 : 24, weekdays: [1, 3, 7], level: 'new',
       initialWeightKg: 80, targetWeightKg: 76, heightCm: 175, goalMode: 'lose', createdAt: NOW, updatedAt: NOW }
+    if (state === 'coach-paused') enrollment.status = 'paused'
     coachState.enrollments = [enrollment]
     coachState.sessions = buildSessions(enrollment)
     coachState.weighIns = [{ id: localDate(NOW), date: localDate(NOW), weightKg: 80, updatedAt: NOW }]
+    if (state === 'coach-100') {
+      const session = coachState.sessions.find(item => item.date === localDate(NOW))
+      if (session) coachState.workouts.push({
+        id: 'uiqa-coach-complete', sessionId: session.id, enrollmentId: enrollment.id,
+        endedAt: NOW, minutes: session.targetMinutes, floors: 15, routeId: building.id, effort: 'comfortable',
+      })
+    }
     if (state === 'summary-coach') {
       const session = coachState.sessions[0]
       await saveWorkout(buildFusionWorkout({ id: 'uiqa-summary', startedAt: START, endedAt: START + 290000,
@@ -164,10 +178,10 @@ async function seed(state: string) {
 
 const WORKOUT_STATES = ['calibrating', 'calibration_top', 'climbing', 'climbing-long', 'climbing-estimated', 'climbing-motion',
   'climbing-basement-motion', 'climbing-three-digit-motion',
-  'descending', 'waiting', 'save-failed', 'save-failed-no-recovery', 'starting', 'start-error', 'finishing', 'course-climbing']
+  'descending', 'waiting', 'save-failed', 'save-failed-no-recovery', 'discard-retry', 'starting', 'start-error', 'finishing', 'course-climbing']
 
 function WorkoutFixture({ navigation, state }: { navigation: any; state: string }) {
-  const [phase, setPhase] = useState<FusionPhase>(state.startsWith('save-failed') || state.startsWith('climbing-') || ['starting', 'start-error', 'finishing', 'course-climbing'].includes(state) ? 'climbing' : state as FusionPhase)
+  const [phase, setPhase] = useState<FusionPhase>(state.startsWith('save-failed') || state.startsWith('climbing-') || ['starting', 'start-error', 'finishing', 'course-climbing', 'discard-retry'].includes(state) ? 'climbing' : state as FusionPhase)
   const startFloor = state === 'climbing-basement-motion' ? -1 : 1
   const [floors, setFloors] = useState(state === 'climbing-long' ? 100 : state === 'climbing-three-digit-motion' ? 98 : startFloor < 0 ? 0
     : phase === 'calibrating' ? 4 : phase === 'climbing' ? 8 : phase === 'waiting' ? 0 : 15)
@@ -191,14 +205,34 @@ function WorkoutFixture({ navigation, state }: { navigation: any; state: string 
     status: { text: estimated ? '正在向上 · 按步数估算' : labels[phase], tone: estimated ? 'warn' : 'good' } }
   const api = { snapshot: status === 'starting' || status === 'error' ? null : snapshot, status: saveFailed ? 'save_failed' : status,
     coach: state === 'course-climbing' ? { enrollmentId: 'uiqa-skins-coach', courseId: 'weight', sessionId: 'uiqa-skins-coach:' + localDate(NOW), scheduledDate: localDate(NOW), targetMinutes: 4 } : undefined,
-    error: saveFailed ? '本次训练仍保留在本机，请重试保存。' : status === 'error' ? '传感器暂时未连接，请检查权限后重试。' : undefined,
+    error: saveFailed ? '模拟存储写入失败。' : status === 'error' ? '传感器暂时未连接，请检查权限后重试。' : undefined,
     warning: estimated ? '此设备无气压计，楼层为步数估算。' : undefined,
     calories: 12 + floors * 0.46, workoutId: 'uiqa-live', rounds: Array.from({ length: saveFailed || status === 'finishing' ? 2 : snapshot.completedRounds }, (_, index) => round(15, index + 1)), canSaveLater: state !== 'save-failed-no-recovery',
     markFloor: () => setFloors(f => f + 1), undoMark: () => setFloors(f => Math.max(0, f - 1)),
     markTop: () => setPhase('calibration_top'), nextRound: () => { setFloors(0); setPhase('waiting') },
-    finish: async () => { setSaveFailed(false); return 'uiqa-summary' }, discard: async () => {}, retry: () => { setSaveFailed(false); setStatus('running') },
+    finish: async () => { setSaveFailed(false); return 'uiqa-summary' },
+    discard: async () => {
+      if (state === 'discard-retry' && !saveFailed) { setSaveFailed(true); throw new Error('模拟放弃失败') }
+      setSaveFailed(false)
+      setStatus('done')
+    },
+    abandonUnsaved: () => {}, retry: () => { setSaveFailed(false); setStatus('running') },
   } as FusionWorkoutApi
   return <WorkoutContent navigation={navigation} session={api} />
+}
+
+function DiagnosticExportFixture(props: RootStackScreen<'DiagnosticCapture'>) {
+  const firstSnapshot = useRef<string | undefined>(undefined)
+  return <DiagnosticCapture {...props} exportBundle={async bundle => {
+    const fingerprint = `${bundle.id}:${bundle.samples.length}:${bundle.samples[0]?.t}:${bundle.samples.at(-1)?.t}`
+    if (!firstSnapshot.current) {
+      firstSnapshot.current = fingerprint
+      await new Promise(resolve => setTimeout(resolve, 7000))
+      throw new Error('隔离验收：模拟本机文件写入失败')
+    }
+    if (fingerprint !== firstSnapshot.current) throw new Error('重试未使用同一份原始样本')
+    return exportDiagnosticBundle(bundle)
+  }} />
 }
 
 export default function UiQaApp() {
@@ -219,9 +253,10 @@ export default function UiQaApp() {
   if (!state || !fontsReady) return <View style={{ flex: 1, backgroundColor: theme.paper, justifyContent: 'center' }}><ActivityIndicator color={theme.brandText} /></View>
   const target = state.startsWith('summary') || state === 'template' ? 'WorkoutResult' : state === 'share' ? 'ShareStudio'
     : state === 'onboarding' ? 'Onboarding' : state.startsWith('privacy') ? 'Privacy' : state === 'legacy' ? 'Result'
-    : state === 'coach-course' ? 'CoachCourse' : state === 'coach-goal' ? 'CoachGoal' : state === 'coach-session' ? 'CoachSession'
-    : state === 'coach-records' ? 'CoachRecords' : state === 'coach-review' ? 'CoachReview'
-    : state.startsWith('weekly') ? 'WeeklyShare' : state === 'diagnostic' ? 'DiagnosticCapture' : WORKOUT_STATES.includes(state) ? 'ClimbWorkout' : 'Main'
+    : state === 'coach-course' ? 'CoachCourse' : state.startsWith('coach-goal') ? 'CoachGoal' : state === 'coach-session' ? 'CoachSession'
+    : state === 'coach-records' ? 'CoachRecords' : state.startsWith('coach-review') ? 'CoachReview'
+    : state.startsWith('weekly') ? 'WeeklyShare' : state.startsWith('diagnostic') ? 'DiagnosticCapture' : state === 'map' ? 'LocationPicker'
+    : WORKOUT_STATES.includes(state) ? 'ClimbWorkout' : 'Main'
   const targetParams = target === 'WorkoutResult' ? { id: state === 'template' ? 'uiqa-template' : 'uiqa-summary', fresh: state !== 'summary-history' }
     : target === 'ShareStudio' ? { id: 'uiqa-summary' } : target === 'Result' ? { id: 'uiqa-legacy' }
     : target === 'CoachCourse' || target === 'CoachGoal' ? { courseId: 'weight' }
@@ -255,7 +290,7 @@ export default function UiQaApp() {
       <Stack.Screen name="CoachReview" component={CoachReview} />
       <Stack.Screen name="Privacy" component={Privacy} /><Stack.Screen name="Onboarding" component={Onboarding} />
       <Stack.Screen name="Result" component={Result} initialParams={{ id: 'uiqa-legacy' }} />
-      <Stack.Screen name="DiagnosticCapture" component={DiagnosticCapture} />
+      <Stack.Screen name="DiagnosticCapture" component={state === 'diagnostic-export-retry' ? DiagnosticExportFixture : DiagnosticCapture} />
       <Stack.Screen name="ClimbWorkout">{props => WORKOUT_STATES.includes(state) || state === 'home-flow'
         ? <WorkoutFixture navigation={props.navigation} state={state === 'home-flow' ? props.route.params?.templateId ? 'climbing' : 'calibrating' : state} /> : <Workout {...props} />}</Stack.Screen>
     </Stack.Navigator>

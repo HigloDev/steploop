@@ -1,11 +1,12 @@
-import React from 'react'
-import { Linking, Text, View } from 'react-native'
+import React, { useState } from 'react'
+import { Linking, Pressable, Text, View } from 'react-native'
 import { CALORIE_MET_SOURCE, STAIR_PACE_OPTIONS, WorkoutCalorieEstimate } from '../core/segmented-calories'
 import { formatDuration } from '../core/math'
 import { useTheme } from '../theme'
 
 export function CalorieEstimateDetails({ estimate }: { estimate: WorkoutCalorieEstimate }) {
   const theme = useTheme()
+  const [linkError, setLinkError] = useState('')
   const text = { color: theme.mutedStrong, fontSize: 13, lineHeight: 21 }
   const automaticDurationMs = estimate.segments.filter(segment => segment.paceSource === 'sensor')
     .reduce((sum, segment) => sum + segment.durationMs, 0)
@@ -14,7 +15,7 @@ export function CalorieEstimateDetails({ estimate }: { estimate: WorkoutCalorieE
   return <View testID="calorie-estimate-details" style={{ gap: 8 }}>
     <Text style={text}>{estimate.weightSource === 'default_65kg' ? '未保存体重，使用默认体重' : '训练时采用的体重'}：{estimate.bodyWeightKg} 千克。</Text>
     {estimate.metric !== 'active' ? <Text style={text}>
-      这条历史记录保留原有热量口径，沿用 1.1.5 的爬升高度、活动时间与轮间休息估算，未改算为分段 MET 活动热量。
+      此成绩沿用 1.1.5 的热量口径，根据爬升高度、活动时间与轮间休息估算，未改算为分段 MET 活动热量。
     </Text> : <>
       <Text style={text}>按净上楼片段分别估算，并扣除 1 MET 的标准静息消耗；不含返回、休息、传感器缺段和额外恢复耗能。</Text>
       <Text style={text}>慢速 4.5 MET · 一般 6.8 MET · 快速 9.3 MET。有连续步频记录时自动判断速度，步频数据不足时按一般速度；快慢标准按一般规律设定，并非个人代谢实测，也不依赖气压计。</Text>
@@ -31,8 +32,14 @@ export function CalorieEstimateDetails({ estimate }: { estimate: WorkoutCalorieE
           }）`
           : ({ walking: '平地步行', stairs_down: '下楼', elevator: '电梯', waiting: '等待' })[segment.activity]} · {formatDuration(segment.durationMs)} · {segment.activity === 'stairs_up' ? `${segment.met} MET` : '不计入爬楼热量'}
       </Text>)}
-      <Text accessibilityRole="link" style={{ ...text, color: theme.brandText, textDecorationLine: 'underline', paddingVertical: 8 }}
-        onPress={() => { void Linking.openURL(CALORIE_MET_SOURCE).catch(() => undefined) }}>参考：2024 身体活动汇编</Text>
+      <Pressable accessibilityRole="link" style={{ minHeight: theme.tapMin, minWidth: theme.tapMin, justifyContent: 'center' }}
+        onPress={() => {
+          setLinkError('')
+          void Linking.openURL(CALORIE_MET_SOURCE).catch(() => setLinkError('暂时无法打开资料，请稍后重试。'))
+        }}>
+        <Text style={{ ...text, color: theme.brandText, textDecorationLine: 'underline' }}>参考：2024 身体活动汇编</Text>
+      </Pressable>
+      {linkError ? <Text accessibilityRole="alert" style={{ ...text, color: theme.redInk }}>{linkError}</Text> : null}
     </>}
   </View>
 }

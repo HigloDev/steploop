@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Keyboard, KeyboardAvoidingView, NativeModules, Platform,
+  ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, NativeModules, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -26,7 +26,7 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
   const theme = useTheme()
   const styles = useThemeStyles(makeStyles)
   const insets = useSafeAreaInsets()
-  const { height, width, fontScale } = useWindowDimensions()
+  const { width, fontScale } = useWindowDimensions()
   const savedLocation = route.params?.initialLocation
   const initial = savedLocation && validPoint(savedLocation.latitude, savedLocation.longitude) ? savedLocation : undefined
   const webView = useRef<WebView>(null)
@@ -46,12 +46,13 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
   const [searching, setSearching] = useState(false)
   const [locating, setLocating] = useState(false)
   const [message, setMessage] = useState('')
+  const [needsLocationSettings, setNeedsLocationSettings] = useState(false)
   const [keyboardOpen, setKeyboardOpen] = useState(false)
+  const [mapStart, setMapStart] = useState({ theme, location: initial })
   const compact = width < 360 || isLargeText(fontScale)
-  const mapHeight = keyboardOpen ? 180 : Math.min(560, Math.max(200, height * (compact ? 0.48 : 0.59)))
   const source = useMemo(() => preview
-    ? { uri: buildingMapPreviewUrl(previewQuery, initial) }
-    : { html: buildingMapHtml(theme, initial) }, [preview, previewQuery, theme, initial])
+    ? { uri: buildingMapPreviewUrl(previewQuery, mapStart.location) }
+    : { html: buildingMapHtml(mapStart.theme, mapStart.location) }, [preview, previewQuery, mapStart])
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true))
@@ -74,6 +75,7 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
 
   const reloadMap = (usePreview: boolean) => {
     const next = ++mapGeneration.current
+    setMapStart({ theme, location: point ? { ...point, confirmedAt: 0 } : undefined })
     setGeneration(next)
     setPreview(usePreview)
     setReady(false)
@@ -84,6 +86,10 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
     setMapError('')
     setMessage('')
   }
+
+  useEffect(() => {
+    if (!preview && mapStart.theme !== theme) reloadMap(false)
+  }, [preview, mapStart.theme, theme])
 
   const failMap = (message = '暂时无法加载地图，请检查网络后重试。') => {
     if (generation !== mapGeneration.current) return
@@ -160,9 +166,11 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
       if (locateRequest.current !== request) return
       if (!permission.granted) {
         stopLocate()
+        setNeedsLocationSettings(!permission.canAskAgain)
         setMessage(preview ? '定位权限未开启。你仍可浏览地图。' : '定位权限未开启。你仍可搜索地址或在地图上选点。')
         return
       }
+      setNeedsLocationSettings(false)
       const androidLocation = NativeModules.AndroidSystemLocation
       const current = Platform.OS === 'android' && androidLocation
         ? await androidLocation.getCurrentLocation(9000)
@@ -189,15 +197,15 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
   }
 
   const confirm = () => {
-    if (!point || searching || locating) return
+    if (!point || searching || locating || (!preview && !ready)) return
     finish({ ...point, confirmedAt: Date.now() })
   }
 
   return <View style={styles.page}>
     <GlassBackdrop />
     <Header title="选择地点" />
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView style={styles.flex} behavior="padding">
+      <View style={styles.content}>
         <View style={styles.searchRow}>
           <TextInput value={query} onChangeText={value => {
             setQuery(value)
@@ -211,7 +219,7 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
           <SportButton title="搜索" icon={compact ? undefined : 'search'} secondary onPress={handleSearch}
             disabled={(!preview && (!ready || !searchReady)) || !query.trim() || locating} loading={searching} style={styles.searchAction} />
         </View>
-        <View style={[styles.map, { height: mapHeight }]}>
+        <View style={[styles.map, keyboardOpen && { minHeight: 0 }]}>
           {!mapError ? <WebView key={generation} ref={webView} source={source} style={styles.webview}
             accessibilityLabel={preview ? '高德地图预览' : '楼栋选点地图'} originWhitelist={['*']}
             onShouldStartLoadWithRequest={request => preview ? isBuildingMapPreviewUrl(request.url)
@@ -222,34 +230,36 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
             }}
             onError={() => failMap()} onHttpError={() => failMap()}
             onRenderProcessGone={() => failMap()} onContentProcessDidTerminate={() => failMap()}
-            androidLayerType="hardware" nestedScrollEnabled /> : null}
+            androidLayerType="hardware" /> : null}
           {mapError || !ready ? <View style={styles.mapStatus} accessibilityLiveRegion="polite">
             {!mapError ? <ActivityIndicator color={theme.brandText} /> : null}
             <Text style={styles.statusText}>{mapError || '地图加载中'}</Text>
             {mapError ? <SportButton title="重新加载" secondary onPress={() => reloadMap(preview)} /> : null}
           </View> : null}
-          {ready || preview ? <Pressable accessibilityRole="button" accessibilityLabel={preview ? '选择当前位置' : '定位到当前位置'}
+          {!keyboardOpen && (ready || preview) ? <Pressable accessibilityRole="button" accessibilityLabel={preview ? '选择当前位置' : '定位到当前位置'}
             disabled={locating || searching} accessibilityState={{ disabled: locating || searching, busy: locating }}
-            onPress={() => void handleLocate()} style={[getGlassSurfaceStyle(theme, 'overlay'), styles.locate]}>
+            onPress={() => void handleLocate()} style={[getGlassSurfaceStyle(theme, 'overlay'), styles.locate, (locating || searching) && { opacity: sport.opacity.disabled }]}>
             {locating ? <ActivityIndicator color={theme.brandInk} /> : <UIIcon name="compass" size={24} color={theme.brandInk} />}
           </Pressable> : null}
         </View>
-        {preview ? <Text style={styles.statusText}>高德地图预览 · 可浏览和搜索。点定位可选用当前位置。</Text> : null}
-        {preview && hasBuildingMap ? <SportButton title="重试地图选点" secondary disabled={locating}
-          onPress={() => reloadMap(false)} /> : null}
-        <View style={[getGlassSurfaceStyle(theme, 'card'), styles.result]} accessibilityLiveRegion="polite">
+        {!keyboardOpen ? <ScrollView style={[getGlassSurfaceStyle(theme, 'card'), styles.result]} contentContainerStyle={styles.resultContent}
+          keyboardShouldPersistTaps="handled" accessibilityLiveRegion="polite">
           {point ? <>
             <Text style={styles.resultTitle}>{point.address || point.name}</Text>
             {!point.address ? <Text style={styles.statusText}>纬度 {point.latitude.toFixed(5)} · 经度 {point.longitude.toFixed(5)}</Text> : null}
-          </> : <Text style={styles.statusText}>{mapError || preview ? '你可以使用当前位置，也可以直接标定楼层。'
+          </> : needsLocationSettings ? null : <Text style={styles.statusText}>{mapError || preview ? '高德地图预览。可定位，也可不选地点。'
             : searching ? '正在搜索地点' : '拖动地图对准图钉，或搜索楼栋地址。'}</Text>}
           {message ? <Text accessibilityRole="alert" style={[styles.statusText, { color: theme.redInk }]}>{message}</Text> : null}
-        </View>
-      </ScrollView>
+          {needsLocationSettings ? <SportButton title="去系统设置开启定位" secondary
+            onPress={() => void Linking.openSettings().catch(() => setMessage('暂时无法打开系统设置，请手动开启定位权限。'))} /> : null}
+          {preview && hasBuildingMap ? <SportButton title="重试地图选点" secondary disabled={locating}
+            onPress={() => reloadMap(false)} /> : null}
+        </ScrollView> : null}
+      </View>
       {!keyboardOpen ? <View style={[getGlassSurfaceStyle(theme, 'overlay'), styles.footer, { paddingBottom: insets.bottom + sport.space.sm }]}>
         <SportButton title="不选地点" secondary onPress={() => finish(null)}
           style={[styles.footerButton, compact && styles.compactFooterButton]} />
-        <SportButton title="使用此地点" onPress={confirm} disabled={!point || searching || locating}
+        <SportButton title="使用此地点" onPress={confirm} disabled={!point || searching || locating || (!preview && !ready)}
           style={[styles.footerButton, compact && styles.compactFooterButton]} />
       </View> : null}
     </KeyboardAvoidingView>
@@ -259,13 +269,13 @@ export default function LocationPicker({ navigation, route }: RootStackScreen<'L
 const makeStyles = (theme: Theme) => StyleSheet.create({
   page: { flex: 1, backgroundColor: theme.paper },
   flex: { flex: 1 },
-  content: { paddingHorizontal: theme.pagePaddingH, paddingTop: sport.space.md, paddingBottom: sport.space.lg, gap: sport.space.md },
+  content: { flex: 1, paddingHorizontal: theme.pagePaddingH, paddingTop: sport.space.md, paddingBottom: sport.space.sm, gap: sport.space.sm },
   searchRow: { flexDirection: 'row', alignItems: 'stretch', gap: sport.space.sm },
   searchInput: { ...typography.body, flex: 1, minHeight: theme.tapMin, minWidth: 0, paddingHorizontal: sport.space.md,
     paddingVertical: sport.space.sm, backgroundColor: theme.card, borderRadius: sport.radius.control,
     borderWidth: StyleSheet.hairlineWidth, borderColor: theme.line, color: theme.ink },
   searchAction: { alignSelf: 'stretch', minWidth: 62, paddingHorizontal: sport.space.md },
-  map: { backgroundColor: theme.cardSoft, overflow: 'hidden', borderRadius: sport.radius.panel,
+  map: { flex: 1, minHeight: 220, backgroundColor: theme.cardSoft, overflow: 'hidden', borderRadius: sport.radius.panel,
     borderWidth: StyleSheet.hairlineWidth, borderColor: theme.line },
   webview: { flex: 1, backgroundColor: theme.paper },
   mapStatus: { ...StyleSheet.absoluteFill, padding: sport.space.lg, backgroundColor: theme.cardSoft,
@@ -273,11 +283,12 @@ const makeStyles = (theme: Theme) => StyleSheet.create({
   locate: { position: 'absolute', bottom: sport.space.md, right: sport.space.md, minWidth: 48, minHeight: 48,
     alignItems: 'center', justifyContent: 'center', backgroundColor: theme.card, borderRadius: sport.radius.control,
     borderWidth: StyleSheet.hairlineWidth, borderColor: theme.line },
-  result: { gap: sport.space.xs, padding: sport.space.md, borderRadius: sport.radius.panel },
+  result: { flexGrow: 0, flexShrink: 1, maxHeight: '35%', borderRadius: sport.radius.panel },
+  resultContent: { gap: sport.space.xs, padding: sport.space.md },
   resultTitle: { ...typography.control, color: theme.ink },
   statusText: { ...typography.secondary, color: theme.mutedStrong },
   footer: { flexDirection: 'row', gap: sport.space.sm, paddingHorizontal: theme.pagePaddingH, paddingTop: sport.space.sm,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line, borderRadius: 0 },
+    borderWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line, borderRadius: 0, backgroundColor: theme.card },
   footerButton: { flex: 1 },
   compactFooterButton: { paddingHorizontal: sport.space.sm },
 })

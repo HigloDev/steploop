@@ -148,12 +148,23 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   const [loadedOnce, setLoadedOnce] = useState(false)
   const loadedOnceRef = useRef(false)
   const loadErrorRef = useRef('')
+  const reloadSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  const newBuildingBaseline = useRef<Set<string> | null>(null)
   const firstLoad = loading && !loadedOnce
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false; ++reloadSeqRef.current }
+  }, [])
+
   const reload = useCallback(async () => {
+    if (!mountedRef.current) return
+    const seq = ++reloadSeqRef.current
+    const isCurrent = () => mountedRef.current && seq === reloadSeqRef.current
     if (!loadedOnceRef.current || loadErrorRef.current) setLoading(true)
     setLoadError('')
     loadErrorRef.current = ''
@@ -166,6 +177,13 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
         loadFusionCheckpoint(),
         loadActiveCheckpoint(),
       ])
+      if (!isCurrent()) return
+      const newBuilding = items.find(item => newBuildingBaseline.current && !newBuildingBaseline.current.has(item.id))
+      if (newBuilding) {
+        newBuildingBaseline.current = null
+        setSelectedBuildingId(newBuilding.id)
+        setBuildingLocation(undefined)
+      }
       setBuildings(items)
       setWeek(computeWeek(workouts))
       setLatest([...workouts].sort((a, b) => b.startedAt - a.startedAt)[0] ?? null)
@@ -174,11 +192,12 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
       loadedOnceRef.current = true
       setLoadedOnce(true)
     } catch (e) {
+      if (!isCurrent()) return
       const msg = e instanceof Error ? e.message : '暂时无法读取本机记录，请重试。'
       loadErrorRef.current = msg
       setLoadError(msg)
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [])
 
@@ -205,7 +224,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   }
 
   const enterWorkout = (params: ClimbWorkoutParams) => {
-    if (loading || loadError || busy) return
+    if (loading || loadError || busy) return false
     if (checkpoint) {
       Alert.alert(
         checkpoint.endedAt ? '还有成绩等待保存' : '还有一次训练没有结束',
@@ -218,16 +237,23 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
           },
         ],
       )
-      return
+      return false
     }
     void triggerHaptic('medium')
     navigation.navigate('ClimbWorkout', {
       ...params,
       ...(params.startFloor !== undefined ? { startFloor: normalizeFloorNumber(params.startFloor) } : {}),
     })
+    return true
   }
 
-  const startNew = () => enterWorkout({ startFloor, ...(buildingLocation ? { buildingLocation } : {}) })
+  const startNew = () => {
+    if (!enterWorkout({ startFloor, ...(buildingLocation ? { buildingLocation } : {}) })) return
+    newBuildingBaseline.current = new Set(buildings.map(building => building.id))
+    setSelectedBuildingId(null)
+    setBuildingLocation(undefined)
+    setStartFloor(1)
+  }
 
   const startWithTemplate = (building: BuildingTemplate) => {
     if (building.needsCalibration) {
@@ -311,6 +337,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   const latestSummary = latest ? calculateWorkoutSummary(latest.rounds, latest.startedAt, latest.endedAt) : null
   const { width: screenWidth, fontScale } = useWindowDimensions()
   const compactTiles = screenWidth < 370 || isLargeText(fontScale)
+  const compactHero = screenWidth <= 340 && fontScale >= 1.2
+  const dataUnavailable = loading || !!loadError
 
   const startLabel = selected
     ? `开始爬楼，使用 ${selected.name}，自动计层`
@@ -341,13 +369,13 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   }
 
   return (
-    <View style={styles.page}>
+    <View style={[styles.page, { paddingTop: insets.top }]}>
       <GlassBackdrop />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 8, paddingBottom: insets.bottom + dockInset + 24 },
+          { paddingTop: 8, paddingBottom: insets.bottom + dockInset + 24 },
         ]}
       >
         <View style={styles.brandRow}>
@@ -365,7 +393,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
         </View>
 
         {checkpoint && !loading && !loadError ? (
-          <View style={[styles.resume, getGlassSurfaceStyle(theme, 'feature')]}>
+          <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.resume]}>
             <View style={{ flex: 1 }}>
               <Text style={styles.resumeTitle}>{checkpoint.endedAt ? '有成绩等待保存' : '有一次训练没有结束'}</Text>
               <Text style={styles.resumeText}>
@@ -376,7 +404,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               accessibilityRole="button"
               disabled={busy}
               onPress={() => navigation.navigate('ClimbWorkout', { resume: true })}
-              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }]}
+              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }, busy && styles.disabled]}
             >
               <Text style={[styles.resumeButtonText, { color: actionPaint.ink }]}>{checkpoint.endedAt ? '保存' : '继续'}</Text>
             </Pressable>
@@ -384,7 +412,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               accessibilityRole="button"
               disabled={busy}
               accessibilityLabel="放弃未结束的训练"
-              style={styles.resumeDismiss}
+              style={[styles.resumeDismiss, busy && styles.disabled]}
               hitSlop={8}
               onPress={() =>
                 Alert.alert('放弃这次训练？', '未保存的轮次会丢失。', [
@@ -399,7 +427,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
         ) : null}
 
         {legacyCheckpoint && !loading && !loadError ? (
-          <View style={[styles.resume, getGlassSurfaceStyle(theme, 'feature')]}>
+          <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.resume]}>
             <View style={{ flex: 1 }}>
               <Text style={styles.resumeTitle}>旧版训练没有结束</Text>
               <Text style={styles.resumeText}>已完成 {legacyCheckpoint.completedRounds.length} 轮，可以保存成绩</Text>
@@ -418,7 +446,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                   setBusy(false)
                 }
               }}
-              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }]}
+              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }, busy && styles.disabled]}
             >
               <Text style={[styles.resumeButtonText, { color: actionPaint.ink }]}>保存</Text>
             </Pressable>
@@ -426,7 +454,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
         ) : null}
 
         {loadError ? (
-          <View style={[styles.errorBanner, getGlassSurfaceStyle(theme, 'feature')]} accessibilityRole="alert">
+          <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.errorBanner]} accessibilityRole="alert">
             <View style={styles.errorBannerCopy}>
               <UIIcon name="alert" size={20} color={theme.redInk} accessible={false} />
               <Text selectable style={styles.errorBannerText}>{loadError}</Text>
@@ -440,14 +468,14 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               <Text style={styles.errorRetryText}>重新读取</Text>
             </Pressable>
           </View>
-        ) : firstLoad ? (
-          <View style={[styles.loadStrip, getGlassSurfaceStyle(theme, 'card')]}>
+        ) : loading ? (
+          <View style={[getGlassSurfaceStyle(theme, 'card'), styles.loadStrip]} accessibilityLiveRegion="polite">
             <ActivityIndicator size="small" color={theme.brandText} />
             <Text style={styles.empty}>正在读取本机记录…</Text>
           </View>
         ) : null}
 
-        <View style={[styles.hero, motionRing ? styles.heroMotionRing : getGlassSurfaceStyle(theme, 'feature')]}>
+        <View style={[!motionRing && getGlassSurfaceStyle(theme, 'feature'), styles.hero, motionRing && styles.heroMotionRing]}>
           <View
             pointerEvents="none"
             accessible={false}
@@ -470,8 +498,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             )}
           </View>
 
-          <View style={styles.heroHead}>
-            <Text accessibilityRole="header" style={[styles.todayTitle, motionRing && styles.heroOnDarkText]}>今日训练</Text>
+          <View style={[styles.heroHead, compactHero && { flexWrap: 'wrap' }]}>
+            <Text accessibilityRole="header" style={[styles.todayTitle, compactHero && styles.todayTitleCompact, motionRing && styles.heroOnDarkText]}>今日训练</Text>
             <View style={styles.heroHeadActions}>
               {selected ? (
                 <Pressable
@@ -487,34 +515,37 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                   <UIIcon name="more" size={20} color={motionRing ? theme.heroInk : theme.inkSoft} accessible={false} />
                 </Pressable>
               ) : null}
-              <Pressable
+              {buildings.length ? <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={buildings.length > 0 ? '我的楼栋' : '起点与地点'}
+                accessibilityLabel="我的楼栋"
                 onPress={openBuildingOrSetup}
                 style={({ pressed }) => [
                   styles.buildingAction,
+                    compactHero && { paddingHorizontal: 8 },
                   motionRing && styles.heroFrostControl,
                   pressed && { opacity: sport.opacity.pressed },
                 ]}
               >
                 <Text style={[styles.buildingActionText, motionRing && styles.heroOnDarkText]}>
-                  {buildings.length > 0 ? '我的楼栋' : '起点设置'}
+                  我的楼栋
                 </Text>
-              </Pressable>
+              </Pressable> : null}
             </View>
           </View>
 
-          <Pressable
+          {selected ? <Pressable
             accessibilityRole="button"
-            accessibilityLabel={selected ? `选择楼栋，当前 ${selected.name}` : '新楼栋出发设置'}
+            accessibilityLabel={`选择楼栋，当前 ${selected.name}`}
             onPress={openBuildingOrSetup}
-            onLongPress={selected ? () => manage(selected) : undefined}
+            onLongPress={() => manage(selected)}
             style={styles.buildingTap}
           >
             <Text style={[styles.buildingName, motionRing && styles.heroOnDarkText]} numberOfLines={2}>
-              {selected?.name ?? buildingLocation?.name ?? '在新楼栋开始'}
+              {selected.name}
             </Text>
-          </Pressable>
+          </Pressable> : (
+            <Text style={[styles.buildingName, motionRing && styles.heroOnDarkText]}>{buildingLocation?.name ?? '在新楼栋开始'}</Text>
+          )}
 
           <View style={styles.routeMeta}>
             {selected ? (
@@ -548,7 +579,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
 
           {!selected || selected.needsCalibration ? (
             <Text style={[styles.startHint, motionRing && styles.heroMutedText]}>
-              {selected ? '旧楼栋可重新标定，让下一次记录更准确' : '首次使用：每到一层点一下，到顶即可保存。'}
+              {selected ? '旧楼栋可重新标定，让下一次记录更准确' : '首次标定时，每到一层点一下。'}
             </Text>
           ) : null}
         </View>
@@ -564,7 +595,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
           />
         </View>
 
-        <View style={[styles.weekBento, getGlassSurfaceStyle(theme, 'feature')]}>
+        <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.weekBento]}>
           <View style={styles.weekHeading}>
             <View style={styles.weekHeadingCopy}>
               <Text accessibilityRole="header" style={styles.weekHeadingText}>本周向上</Text>
@@ -574,9 +605,10 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="分享本周成果"
-                disabled={loading || !!loadError}
+                disabled={dataUnavailable}
+                accessibilityState={{ disabled: dataUnavailable }}
                 onPress={() => navigation.navigate('WeeklyShare')}
-                style={styles.weekAction}
+                style={[styles.weekAction, dataUnavailable && styles.disabled]}
               >
                 <UIIcon name="share" size={19} color={theme.brandText} accessible={false} />
               </Pressable>
@@ -615,7 +647,9 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
 
             <MotionPressable
               accessibilityRole="button"
-              accessibilityLabel="查看本周每日趋势"
+              accessibilityLabel={dataUnavailable ? '本周每日趋势暂不可用' : week.workouts
+                ? `查看本周每日趋势，${week.workouts} 次，共 ${week.floors} 层。每天层数：${week.days.map(day => `周${day.label} ${day.floors} 层`).join('，')}`
+                : '查看本周每日趋势，本周还没有训练'}
               disabled={loading || !!loadError}
               onPress={() => setWeekTrendOpen(true)}
               style={[styles.weekChartZone, compactTiles && styles.weekChartZoneStacked]}
@@ -665,7 +699,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                       {latest.routeSnapshot.locationName || latest.routeSnapshot.name}
                     </Text>
                   </View>
-                  <Text style={styles.latestMeta} numberOfLines={1}>
+                  <Text style={styles.latestMeta} numberOfLines={2}>
                     {latestSummary.totalFloors} 层 · {Math.round(latestSummary.totalAscentM)} 米 · {formatDuration(latestSummary.totalElapsedMs)}
                   </Text>
                 </>
@@ -728,6 +762,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               accessibilityLabel={`选择 ${building.name}`}
               accessibilityState={{ selected: selected?.id === building.id }}
               onPress={() => {
+                newBuildingBaseline.current = null
                 setSelectedBuildingId(building.id)
                 setBuildingLocation(undefined)
                 setBuildingPicker(false)
@@ -764,6 +799,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
           icon="plus"
           onPress={() => {
             setSelectedBuildingId('new')
+            setBuildingLocation(undefined)
+            setStartFloor(1)
             setBuildingPicker(false)
             setFloorPicker(true)
           }}
@@ -779,7 +816,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             accessibilityLabel="降低起始楼层"
             disabled={startFloor <= -5}
             onPress={() => shiftFloor(-1)}
-            style={styles.stepButton}
+            accessibilityState={{ disabled: startFloor <= -5 }}
+            style={[styles.stepButton, startFloor <= -5 && styles.disabled]}
           >
             <UIIcon name="minus" size={32} color={theme.ink} />
           </Pressable>
@@ -791,7 +829,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             accessibilityLabel="提高起始楼层"
             disabled={startFloor >= 60}
             onPress={() => shiftFloor(1)}
-            style={[styles.stepButton, { backgroundColor: actionPaint.fill }]}
+            accessibilityState={{ disabled: startFloor >= 60 }}
+            style={[styles.stepButton, { backgroundColor: actionPaint.fill }, startFloor >= 60 && styles.disabled]}
           >
             <UIIcon name="plus" size={32} color={actionPaint.ink} />
           </Pressable>
@@ -855,7 +894,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => setRenaming(null)}
-                style={[styles.modalSecondary, { flex: 1, backgroundColor: theme.surfaceSoft }]}
+                style={[styles.modalSecondary, { flex: 1, backgroundColor: theme.surfaceSoft }, busy && styles.disabled]}
               >
                 <Text style={styles.modalSecondaryText}>取消</Text>
               </Pressable>
@@ -863,7 +902,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => void confirmRename()}
-                style={[styles.modalPrimary, { flex: 1, backgroundColor: actionPaint.fill }]}
+                style={[styles.modalPrimary, { flex: 1, backgroundColor: actionPaint.fill }, busy && styles.disabled]}
               >
                 <Text style={[styles.modalPrimaryText, { color: actionPaint.ink }]}>{busy ? '保存中…' : '保存'}</Text>
               </Pressable>
@@ -965,7 +1004,7 @@ function makeStyles(theme: Theme) {
       paddingVertical: 10,
       marginBottom: 12,
     },
-    hero: { borderRadius: 24, padding: 16, paddingBottom: 42, minHeight: 232, gap: 4, overflow: 'hidden' },
+    hero: { borderRadius: 24, padding: 16, minHeight: 188, gap: 4, overflow: 'hidden' },
     heroMotionRing: {
       backgroundColor: theme.heroSurface,
       borderWidth: 1,
@@ -990,6 +1029,7 @@ function makeStyles(theme: Theme) {
     heroHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
     heroHeadActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     todayTitle: { ...typography.section, color: theme.ink, fontWeight: '800', flexShrink: 1 },
+    todayTitleCompact: { ...typography.cardTitle, flexShrink: 0 },
     heroArt: { borderRadius: 24, overflow: 'hidden' },
     heroArtMask: {
       experimental_backgroundImage: theme.isDark
@@ -1040,8 +1080,9 @@ function makeStyles(theme: Theme) {
     },
     floorChipText: { color: theme.brandInk, fontSize: 14, fontWeight: '600' },
     startHint: { color: theme.mutedStrong, fontSize: sport.type.caption, lineHeight: 19, marginTop: 4 },
-    startLift: { marginTop: -26, marginHorizontal: 10, marginBottom: 14, zIndex: 1 },
+    startLift: { marginTop: 8, marginBottom: 14 },
     startButton: { borderRadius: 22, minHeight: 56 },
+    disabled: { opacity: sport.opacity.disabled },
     weekBento: { alignSelf: 'stretch', borderRadius: theme.radius.lg, padding: 16 },
     weekHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
     weekHeadingCopy: { flex: 1, minWidth: 150, gap: 2 },

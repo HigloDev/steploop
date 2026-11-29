@@ -20,27 +20,32 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
   const [buildings, setBuildings] = useState<BuildingTemplate[]>([]), [selected, setSelected] = useState('')
   const [warmed, setWarmed] = useState(false), [busy, setBusy] = useState(false)
   const [buildingsReady, setBuildingsReady] = useState(false), [loadAttempt, setLoadAttempt] = useState(0), lock = useRef(false)
+  const [buildingsError, setBuildingsError] = useState('')
+  const [actionError, setActionError] = useState('')
   const session = data.state?.sessions.find(v => v.id === route.params.sessionId)
   const e = data.state?.enrollments.find(v => v.id === session?.enrollmentId)
   const progress = data.state && session ? sessionProgress(data.state, session) : undefined
   useEffect(() => {
     let live = true
+    let generation = 0
     const load = async () => {
+      const request = ++generation
       setBuildingsReady(false)
+      setBuildingsError('')
       try {
         const all = await listBuildings()
-        if (!live) return
+        if (!live || request !== generation) return
         setBuildings(all)
         setSelected(current => all.some(b => b.id === current) ? current : all[0]?.id ?? '')
         setBuildingsReady(true)
-      } catch { if (live) data.setError('楼栋未能加载，请重试。') }
+      } catch { if (live && request === generation) setBuildingsError('楼栋未能加载，请重试。') }
     }
     void load(); const unsubscribe = navigation.addListener('focus', () => { void load() })
     return () => { live = false; unsubscribe() }
   }, [navigation, loadAttempt])
   const start = async () => {
     if (lock.current || !warmed || !buildingsReady) return
-    lock.current = true; setBusy(true); data.setError('')
+    lock.current = true; setBusy(true); setActionError('')
     try {
       await waitForFusionCleanup()
       const [state, cp, legacyCp] = await Promise.all([getCoachState(), loadFusionCheckpoint(), loadActiveCheckpoint()])
@@ -59,27 +64,30 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
         templateId: selected || undefined, startFloor: 1, coach,
         coachBodyWeightKg: latestWeight(state, todayKey())?.weightKg,
       })
-    } catch (err) { data.setError(err instanceof Error ? err.message : '课程暂未开始，请重试。') }
+    } catch (err) { setActionError(err instanceof Error ? err.message : '课程暂未开始，请重试。') }
     finally { lock.current = false; setBusy(false) }
   }
   const skip = async () => {
     if (!session || lock.current) return
-    lock.current = true; setBusy(true)
-    try { data.setState(await skipCoachSession(session.id)) } catch (err) { data.setError(err instanceof Error ? err.message : '未能保存') }
+    lock.current = true; setBusy(true); setActionError('')
+    try { data.setState(await skipCoachSession(session.id)) } catch (err) { setActionError(err instanceof Error ? err.message : '未能保存跳过操作，请重试。') }
     finally { lock.current = false; setBusy(false) }
   }
-  const retry = () => { void data.refresh(); setLoadAttempt(v => v + 1) }
+  const confirmSkip = () => Alert.alert('跳过这次课程？', '已保存的运动仍会保留，后续按原计划进行，不增加补练。', [
+    { text: '取消', style: 'cancel' },
+    { text: '跳过这次', style: 'destructive', onPress: () => void skip() },
+  ])
 
   const completedRatio = session && progress ? Math.min(1, Math.max(0, progress.minutes / Math.max(0.5, session.targetMinutes))) : 0
   const isToday = session?.date === today
   const isFuture = !!session && session.date > today
 
   return <CoachPage title={e ? courseById(e.courseId).name : '课程安排'}>
-    <CoachMessage error={data.error} loading={data.loading || (!buildingsReady && !data.error)} retry={retry} />
+    <CoachMessage error={data.error} loading={data.loading && !data.state} retry={() => void data.refresh()} />
     {session && e && data.state ? <>
       {/* 课次摘要 Hero 玻璃卡 + 目标进度条 */}
       <View style={[getGlassSurfaceStyle(t, 'feature'), { padding: 18, gap: 10 }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <CoachText size="small" style={{ fontWeight: '600' }}>第 {session.week} 周 · {displayDate(session.date)}</CoachText>
           <Pill tone={progress?.completed ? 'good' : isToday ? 'default' : 'warn'}>
             {progress?.completed ? '已完成' : session.skipped ? '已跳过' : isToday ? '今日课次' : isFuture ? '即将开始' : '未完成'}
@@ -93,7 +101,7 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
           <CoachText size="caption" tone="muted">另含热身与恢复</CoachText>
         </View>
         <View style={{ height: 8, borderRadius: 999, backgroundColor: t.surfaceSoft, overflow: 'hidden' }}>
-          <View style={{ height: '100%', width: `${Math.max(progress?.minutes ? 8 : 0, Math.round(completedRatio * 100))}%`, borderRadius: 999, backgroundColor: progress?.completed ? t.success : t.brand }} />
+          <View style={{ height: '100%', width: `${Math.max(progress?.minutes ? 8 : 0, Math.round(completedRatio * 100))}%`, borderRadius: 999, backgroundColor: progress?.completed ? t.success : t.brandText }} />
         </View>
         <CoachText size="caption" tone="muted">
           按有步伐证据的活动时间累计，静止标定、返回、电梯和休息不计入。
@@ -111,7 +119,9 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
 
       {!progress?.completed && !session.skipped && isToday ? <>
         {/* 浅底单选行，杜绝玻璃套玻璃 */}
-        <CoachSection card title="选择训练楼栋" meta={buildings.length ? `${buildings.length} 栋可用` : '首次标定'}>
+        <CoachSection card title="选择训练楼栋" meta={buildingsReady ? (buildings.length ? `${buildings.length} 栋可用` : '首次标定') : undefined}>
+          <CoachMessage error={buildingsError} loading={!buildingsReady && !buildingsError} retry={() => setLoadAttempt(v => v + 1)} />
+          {buildingsReady ? <View accessibilityRole="radiogroup" accessibilityLabel="训练楼栋" style={{ gap: 8 }}>
           {[...buildings.map(b => ({ id: b.id, name: b.name, detail: `${b.startFloor}楼 → ${topFloor(b)}楼 · 自动计层` })),
             { id: '', name: '标定新楼栋', detail: '从 1 楼开始，逐层点按标定；完成后可保存模板。' }].map(b => {
             const isSelected = selected === b.id
@@ -120,8 +130,8 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
                 key={b.id || 'new'}
                 accessibilityRole="radio"
                 accessibilityLabel={b.name}
-                accessibilityState={{ checked: isSelected }}
-                disabled={busy || !buildingsReady}
+                accessibilityState={{ checked: isSelected, disabled: busy }}
+                disabled={busy}
                 onPress={() => setSelected(b.id)}
                 style={({ pressed }) => ({
                   padding: 13,
@@ -133,7 +143,7 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 10,
-                  opacity: pressed ? sport.opacity.pressed : 1,
+                  opacity: busy ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1,
                 })}
               >
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -146,12 +156,13 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
               </Pressable>
             )
           })}
+          </View> : null}
         </CoachSection>
 
         <Pressable
           accessibilityRole="checkbox"
           accessibilityLabel="我已完成平地热身"
-          accessibilityState={{ checked: warmed }}
+          accessibilityState={{ checked: warmed, disabled: busy }}
           disabled={busy}
           onPress={() => setWarmed(v => !v)}
           style={({ pressed }) => [
@@ -169,16 +180,18 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
         <Button title={busy ? '正在准备…' : '开始这次课程'} disabled={busy || !warmed || !buildingsReady} onPress={() => void start()} />
         {!busy && (!buildingsReady || !warmed) ? (
           <CoachText size="small" tone="muted" style={{ textAlign: 'center' }}>
-            {!buildingsReady ? '正在加载楼栋列表…' : '请先勾选上方「我已完成平地热身」后再开始。'}
+            {buildingsError ? '楼栋列表读取失败，请在上方重试。' : !buildingsReady ? '正在加载楼栋列表…' : '请先勾选上方「我已完成平地热身」后再开始。'}
           </CoachText>
         ) : null}
-        <Button title="跳过这次，不补量" variant="secondary" disabled={busy} onPress={() => void skip()} />
+        <Button title="跳过这次，不补量" variant="secondary" disabled={busy} onPress={confirmSkip} />
+        {actionError ? <CoachText tone="error" size="small" accessibilityRole="alert">{actionError}</CoachText> : null}
       </> : !progress?.completed && !session.skipped && isFuture ? (
         <CoachSection card title="课次预告">
           <CoachText size="small" tone="muted">
             该课次安排在 {displayDate(session.date)}，当天打开此页面即可完成热身确认并开始训练。
           </CoachText>
-          <Button title="跳过这次，不补量" variant="secondary" disabled={busy} onPress={() => void skip()} />
+          <Button title="跳过这次，不补量" variant="secondary" disabled={busy} onPress={confirmSkip} />
+          {actionError ? <CoachText tone="error" size="small" accessibilityRole="alert">{actionError}</CoachText> : null}
         </CoachSection>
       ) : null}
     </> : !data.loading && !data.error ? <CoachText tone="muted">这次安排不存在，请返回教练页查看最新课程。</CoachText> : null}

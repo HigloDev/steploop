@@ -1,7 +1,7 @@
 // 成绩页：从 getSession(id) 加载，展示楼层/爬升/用时/步数等，含"再爬一次"和"返回首页"。
 // D06：新增「修正本轮最终楼层」入口 —— 原值保留、追加修正记录、重复提交同一值不产生新记录。
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -15,6 +15,8 @@ import { MotionHeroSurfaceArt } from '../components/motion-ring-graphics'
 import { RootStackScreen } from '../navigation/types'
 import { deleteSession, getRoute, getSession } from '../services/storage'
 import { getWorkout, saveWorkout } from '../services/workout-storage'
+import { listBuildings, loadFusionCheckpoint } from '../services/building-storage'
+import { waitForFusionCleanup } from '../hooks/useFusionWorkout'
 import { formatDuration } from '../core/math'
 import { splitDurations, normalizeSession } from '../core/session'
 import {
@@ -91,7 +93,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const styles = useThemeStyles(makeStyles)
-  const id = route.params.id
+  const { id, roundId } = route.params
   const [session, setSession] = useState<ClimbSession | null>(null)
   const [correctionTarget, setCorrectionTarget] = useState<ClimbWorkout | null>(null)
   const [promoteOnSave, setPromoteOnSave] = useState(false)
@@ -106,6 +108,8 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
   const [manualCount, setManualCount] = useState(0)
   const [floorInput, setFloorInput] = useState('')
   const [saving, setSaving] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const startLock = useRef(false)
 
   const applyView = useCallback(
     (
@@ -146,16 +150,18 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
         })),
       )
       const lastRound =
-        options.target.rounds.find(round => round.id === route.params.roundId) ?? options.target.rounds[options.target.rounds.length - 1]
+        options.target.rounds.find(round => round.id === roundId) ?? options.target.rounds[options.target.rounds.length - 1]
       setChain(lastRound ? summarizeCorrectionChain(lastRound) : null)
       setManualCount(lastRound?.userCorrectionCount ?? 0)
       setFloorInput(String(normalized.finalFloor))
     },
-    [],
+    [roundId],
   )
 
   useEffect(() => {
     let mounted = true
+    setSession(null)
+    setLoadError('')
     const load = async () => {
       // D06：同一 id 可能已经升级为多轮训练记录（修正过），训练记录优先。
       const storedWorkout = await getWorkout(id).catch(() => undefined)
@@ -164,7 +170,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
           () => undefined,
         )
         if (!mounted) return
-        applyView(sessionViewFromWorkout(storedWorkout, route.params.roundId), {
+        applyView(sessionViewFromWorkout(storedWorkout, roundId), {
           route: storedRoute,
           routeName:
             storedWorkout.routeSnapshot.locationName ||
@@ -208,7 +214,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
     return () => {
       mounted = false
     }
-  }, [id, navigation, applyView])
+  }, [id, roundId, navigation, applyView])
 
   const submitCorrection = useCallback(async () => {
     if (!session || !correctionTarget || !correctionTarget.rounds.length || saving) return
@@ -217,7 +223,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
       Alert.alert('楼层无效', '请输入有效的楼层数字。')
       return
     }
-    const selectedIndex = correctionTarget.rounds.findIndex(round => round.id === route.params.roundId)
+    const selectedIndex = correctionTarget.rounds.findIndex(round => round.id === roundId)
     const lastIndex = selectedIndex >= 0 ? selectedIndex : correctionTarget.rounds.length - 1
     const lastRound = correctionTarget.rounds[lastIndex]
     let correctedRound = applyRoundCorrection(
@@ -271,8 +277,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
           console.warn('[steploop] drop legacy session after correction failed', error)
         }
       }
-      const correctedChain = summarizeCorrectionChain(correctedRound)
-      applyView(sessionViewFromWorkout(nextWorkout, route.params.roundId), {
+      applyView(sessionViewFromWorkout(nextWorkout, roundId), {
         routeName:
           nextWorkout.routeSnapshot.locationName ||
           nextWorkout.routeSnapshot.name ||
@@ -295,11 +300,47 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
     correctionTarget,
     floorInput,
     id,
+    roundId,
     promoteOnSave,
     routeName,
     saving,
     session,
   ])
+
+  const repeatWorkout = async () => {
+    if (!session || startLock.current) return
+    startLock.current = true
+    setStarting(true)
+    try {
+      await waitForFusionCleanup()
+      const checkpoint = await loadFusionCheckpoint()
+      if (checkpoint) {
+        Alert.alert('还有一次训练未处理', '请先继续、保存或放弃上次训练。', [
+          { text: '取消', style: 'cancel' },
+          { text: '处理上次训练', onPress: () => navigation.navigate('ClimbWorkout', { resume: true }) },
+        ])
+        return
+      }
+      const buildings = await listBuildings()
+      const routeId = session.templateId?.replace(/^legacy_/, '')
+      const building = buildings.find(item => item.id === correctionTarget?.buildingId)
+        ?? buildings.find(item => item.id === session.templateId)
+        ?? (routeId ? buildings.find(item => item.legacyRouteId === routeId) : undefined)
+      if (!building) {
+        Alert.alert('找不到原楼栋', '历史成绩已保留。你可以回首页选另一栋楼，或重新标定。', [
+          { text: '取消', style: 'cancel' },
+          { text: '去训练首页', onPress: () => navigation.navigate('Main', { screen: 'Train' }) },
+        ])
+        return
+      }
+      navigation.navigate('ClimbWorkout', { templateId: building.id })
+    } catch (error) {
+      Alert.alert('暂时无法开始训练', error instanceof Error ? error.message : '读取楼栋或恢复点失败，请重试。')
+    } finally {
+      startLock.current = false
+      setStarting(false)
+    }
+  }
 
   if (!session && !loadError) {
     return (
@@ -338,7 +379,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[styles.content, { paddingBottom: 24 }]}
       >
-        <View style={[styles.hero, getGlassSurfaceStyle(theme, 'card')]}>
+        <View style={[getGlassSurfaceStyle(theme, 'card'), styles.hero]}>
           <UIIcon name="building" size={36} color={theme.brandText} />
           <View style={{ flex: 1 }}><Text style={styles.routeName}>{routeName}</Text>
             <Text style={styles.dateText}>{new Date(session.endedAt).getFullYear()} 年 {new Date(session.endedAt).getMonth() + 1} 月 {new Date(session.endedAt).getDate()} 日</Text></View>
@@ -352,12 +393,12 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
           {isMotionRing(theme) ? <MotionHeroSurfaceArt variant="summary" /> : null}
           <Text style={[styles.achievementLabel, isMotionRing(theme) && { color: theme.heroMuted }]}>本次完成</Text>
           <View style={styles.achievementLine}>
-            <Text selectable style={[styles.achievementValue, isMotionRing(theme) && { color: theme.heroAccent }]}>{sessionFloorCount(session)}</Text>
+            <Text selectable numberOfLines={1} adjustsFontSizeToFit style={[styles.achievementValue, isMotionRing(theme) && { color: theme.heroAccent }]}>{sessionFloorCount(session)}</Text>
             <Text style={[styles.achievementUnit, isMotionRing(theme) && { color: theme.heroInk }]}>层</Text>
           </View>
           <Text selectable style={[styles.achievementDuration, isMotionRing(theme) && { color: theme.heroInk }]}>用时 {formatDuration(session.durationMs ?? 0)}</Text>
         </View>
-        <View style={[{ borderRadius: 20, paddingHorizontal: 16 }, getGlassSurfaceStyle(theme, 'card')]}>
+        <View style={[getGlassSurfaceStyle(theme, 'card'), { borderRadius: 20, paddingHorizontal: 16 }]}>
         <Disclosure icon="chart" marginTop={0} title="详细成绩" initiallyOpen compact>
           {[
             ['arrow-up', '上升高度', `${session.ascentM} 米`],
@@ -460,7 +501,8 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
         <Button
           title="再爬一次"
           variant="secondary"
-          onPress={() => navigation.replace('ClimbWorkout', { templateId: `legacy_${session.templateId}` })}
+          loading={starting}
+          onPress={() => void repeatWorkout()}
         />
         </Disclosure>
 
@@ -617,10 +659,10 @@ const makeStyles = (theme: Theme) =>
       color: theme.success,
     },
     achievement: { paddingVertical: 12, gap: 6, backgroundColor: theme.brand, borderRadius: theme.radiusXl, padding: 24, alignItems: 'center', marginTop: 0,},
-    achievementLabel: { color: theme.onBrand, fontSize: 18, lineHeight: 18, fontWeight: '900',},
+    achievementLabel: { color: theme.onBrand, fontSize: 18, lineHeight: 25, fontWeight: '900',},
     achievementLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 },
-    achievementValue: { ...typography.digits, color: theme.onBrand, fontSize: 110, lineHeight: 118, includeFontPadding: false },
-    achievementUnit: { color: theme.onBrand, fontSize: 28, lineHeight: 28, fontWeight: '800',},
+    achievementValue: { ...typography.digits, color: theme.onBrand, fontSize: 110, lineHeight: 118, includeFontPadding: false, flexShrink: 1, minWidth: 0 },
+    achievementUnit: { color: theme.onBrand, fontSize: 28, lineHeight: 36, fontWeight: '800',},
     achievementDuration: { ...typography.digits, color: theme.onBrand, fontSize: 22, lineHeight: 30 },
     footer: { backgroundColor: theme.paper, borderTopWidth: 0, borderTopColor: theme.line, paddingHorizontal: theme.pagePaddingH, paddingTop: 8 },
   })

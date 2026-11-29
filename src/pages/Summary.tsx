@@ -36,7 +36,7 @@ import { GlacierCompletionArt } from '../components/glacier-completion'
 import { MotionCompletionHalo, MotionHeroSurfaceArt } from '../components/motion-ring-graphics'
 import { MotionPressable } from '../components/motion-pressable'
 import { useReduceMotion } from '../components/ui'
-import { getPrimaryActionPaint, isLargeText, isMotionRing, sport, Theme, typography, useTheme, useThemeStyles } from '../theme'
+import { getPrimaryActionPaint, isMotionRing, sport, Theme, typography, useTheme, useThemeStyles } from '../theme'
 
 function dateText(timestamp: number): string {
   const date = new Date(timestamp)
@@ -56,7 +56,7 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
   const actionPaint = getPrimaryActionPaint(theme)
   const insets = useSafeAreaInsets()
   const { width, fontScale } = useWindowDimensions()
-  const twoColumns = width < 360 || isLargeText(fontScale)
+  const twoColumns = width <= 380 || fontScale >= 1.15
   const [workout, setWorkout] = useState<ClimbWorkout | null>(null)
   const [flightReplay, setFlightReplay] = useState(0)
   const [template, setTemplate] = useState<BuildingTemplate>()
@@ -243,7 +243,7 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
           </Text>
           {!pending && fresh ? (
             savedTemplate ? (
-              <View style={[styles.savedCard, getGlassSurfaceStyle(theme, 'card')]}>
+              <View style={[getGlassSurfaceStyle(theme, 'card'), styles.savedCard]}>
                 <UIIcon name="check-circle" size={22} color={theme.success} />
                 <Text style={styles.savedText}>已保存「{template?.name}」，首页可直接选用。</Text>
               </View>
@@ -258,16 +258,15 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
 
         <View
           style={[
+            !motionRing && getGlassSurfaceStyle(theme, 'feature'),
             styles.hero,
-            motionRing
-              ? {
+            motionRing && {
                   backgroundColor: theme.heroSurface,
                   borderWidth: 1,
                   borderColor: theme.brandVisual.frostStroke,
                   overflow: 'hidden',
                   ...theme.elevation.level2.shadow,
-                }
-              : getGlassSurfaceStyle(theme, 'feature'),
+            },
           ]}
           accessible
           accessibilityLabel={`总爬升 ${totals.ascent} 米，${totals.floors} 层`}
@@ -304,11 +303,9 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
           </View>
         </View>
 
-        {!fresh ? (
-          <Disclosure compact icon="info" title="热量估算依据" marginTop={8}>
-            <CalorieEstimateDetails estimate={getWorkoutCalorieEstimate(workout)} />
-          </Disclosure>
-        ) : null}
+        <Disclosure compact icon="info" title="热量估算依据" marginTop={8}>
+          <CalorieEstimateDetails estimate={getWorkoutCalorieEstimate(workout)} />
+        </Disclosure>
 
         {totals.floors > 0 ? (
           <View style={styles.achievementGlass}>
@@ -321,7 +318,7 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
                 sound={flightReplay === 0}
               />
             </MotionCompletionHalo>
-            <MotionPressable
+            {!reduced ? <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="重播盖楼动画"
               style={styles.flightReplay}
@@ -330,13 +327,13 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
             >
               <UIIcon name="replay" size={18} color={theme.brandText} accessible={false} />
               <Text style={styles.flightReplayText}>重播盖楼</Text>
-            </MotionPressable>
+            </MotionPressable> : null}
           </View>
         ) : null}
 
         {workout.coach ? <CoachWorkoutFeedback workout={workout} navigation={navigation} /> : null}
 
-        <View style={[styles.roundCard, getGlassSurfaceStyle(theme, 'card')]}>
+        <View style={[getGlassSurfaceStyle(theme, 'card'), styles.roundCard]}>
           <View style={styles.roundCardHead}>
             <Text style={styles.section}>每趟的节奏</Text>
             <Text style={styles.hint}>{fusion ? '点按核对层数' : '旧版成绩'}</Text>
@@ -356,7 +353,7 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
         ) : null}
 
         {pending ? (
-          <View style={[styles.card, getGlassSurfaceStyle(theme, 'feature')]}>
+          <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.card]}>
             <View style={styles.cardHead}>
               <BuildingThumb floors={floorCount(pending.template)} size={44} />
               <View style={{ flex: 1 }}>
@@ -405,7 +402,7 @@ export default function SummaryScreen({ navigation, route }: RootStackScreen<'Wo
             </Pressable>
           </View>
         ) : fresh ? null : savedTemplate ? (
-          <View style={[styles.savedCard, getGlassSurfaceStyle(theme, 'card')]}>
+          <View style={[getGlassSurfaceStyle(theme, 'card'), styles.savedCard]}>
             <UIIcon name="check-circle" size={22} color={theme.success} />
             <Text style={styles.savedText}>已保存「{template?.name}」，首页可直接选用。</Text>
           </View>

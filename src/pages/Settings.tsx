@@ -73,7 +73,7 @@ function SettingsGroup({
           </View>
         ) : null}
       </View>
-      <Card style={[styles.group, getGlassSurfaceStyle(theme, 'card')]}>{children}</Card>
+      <Card style={[getGlassSurfaceStyle(theme, 'card'), styles.group]}>{children}</Card>
     </View>
   )
 }
@@ -101,11 +101,15 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
   const mountedRef = useRef(true)
   const dataBusy = importing || undoing || exportTarget !== null || exportingCsv || exportingUndo
   const [exportMessage, setExportMessage] = useState('')
+  const [exportFailed, setExportFailed] = useState(false)
   const [importMessage, setImportMessage] = useState('')
   const [prefsWriteError, setPrefsWriteError] = useState('')
   const [previewCompletion, setPreviewCompletion] = useState(false)
   const [weightSheetOpen, setWeightSheetOpen] = useState(false)
   const [weightDraft, setWeightDraft] = useState('')
+  const [weightError, setWeightError] = useState('')
+  const [weightSaving, setWeightSaving] = useState(false)
+  const weightSavingRef = useRef(false)
 
   const refreshRecovery = async (duringOperation = false) => {
     if (dataOperationRef.current && !duringOperation) return
@@ -155,8 +159,10 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
     setPrefs(next)
     if (didPreferencesWriteFail()) {
       setPrefsWriteError('设置保存失败，更改可能在重启后丢失')
+      return false
     } else {
       setPrefsWriteError('')
+      return true
     }
   }
 
@@ -173,29 +179,47 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
   const openWeightSheet = () => {
     if (!prefs) return
     setWeightDraft(String(Math.round(prefs.bodyWeightKg ?? 65)))
+    setWeightError('')
     setWeightSheetOpen(true)
   }
 
-  const commitWeightDraft = () => {
-    const parsed = Number.parseFloat(weightDraft.trim())
-    if (!Number.isFinite(parsed) || parsed < 30 || parsed > 200) {
-      Alert.alert('体重范围', '请输入 30 到 200 之间的数字（千克）。')
+  const commitWeightDraft = async () => {
+    if (weightSavingRef.current) return
+    const raw = weightDraft.trim()
+    const parsed = Number(raw)
+    if (!/^\d{2,3}$/.test(raw) || !Number.isInteger(parsed) || parsed < 30 || parsed > 200) {
+      setWeightError('请输入 30 到 200 之间的整数（千克）。')
       return
     }
-    void update({ bodyWeightKg: Math.round(parsed) })
-    setWeightSheetOpen(false)
+    weightSavingRef.current = true
+    setWeightSaving(true)
+    setWeightError('')
+    try {
+      if (await update({ bodyWeightKg: parsed })) setWeightSheetOpen(false)
+      else setWeightError('体重尚未写入本机，请重试。')
+    } catch {
+      setWeightError('体重尚未写入本机，请重试。')
+    } finally {
+      weightSavingRef.current = false
+      setWeightSaving(false)
+    }
+  }
+
+  const setExportFeedback = (message: string, failed = message.includes('失败')) => {
+    setExportMessage(message)
+    setExportFailed(failed)
   }
 
   const handleExport = async (destination: 'share' | 'downloads' = 'share') => {
     if (dataOperationRef.current) return
     dataOperationRef.current = true
     setExportTarget(destination)
-    setExportMessage(destination === 'downloads' ? '正在保存到下载目录…' : '正在生成备份文件…')
+    setExportFeedback(destination === 'downloads' ? '正在保存到下载目录…' : '正在生成备份文件…')
     try {
       const result = await exportBackup({ destination })
-      setExportMessage(result.message)
+      setExportFeedback(result.message)
     } catch (err) {
-      setExportMessage(`导出失败：${err instanceof Error ? err.message : '未知错误'}`)
+      setExportFeedback(`导出失败：${err instanceof Error ? err.message : '未知错误'}`, true)
     } finally {
       dataOperationRef.current = false
       setExportTarget(null)
@@ -206,12 +230,12 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
     if (dataOperationRef.current) return
     dataOperationRef.current = true
     setExportingCsv(true)
-    setExportMessage('正在生成 CSV…')
+    setExportFeedback('正在生成 CSV…')
     try {
       const result = await exportWorkoutCsv()
-      setExportMessage(result.message)
+      setExportFeedback(result.message)
     } catch (err) {
-      setExportMessage(`CSV 导出失败：${err instanceof Error ? err.message : '未知错误'}`)
+      setExportFeedback(`CSV 导出失败：${err instanceof Error ? err.message : '未知错误'}`, true)
     } finally {
       dataOperationRef.current = false
       setExportingCsv(false)
@@ -278,6 +302,7 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
           },
           {
             text: '确认导入',
+            style: mode === 'replace' ? 'destructive' : 'default',
             onPress: () => {
               if (decided) return
               decided = true
@@ -383,14 +408,15 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
     if (dataOperationRef.current) return
     dataOperationRef.current = true
     setExportingUndo(true)
+    setExportFeedback('正在生成撤销前备份…')
     try {
       const result = await exportUndoSafetyBackup({
         destination: isLocalDownloadExportAvailable() ? 'downloads' : 'share',
         snapshotId,
       })
-      setExportMessage(result.message)
+      setExportFeedback(result.message)
     } catch (err) {
-      setExportMessage(`导出失败：${err instanceof Error ? err.message : '未知错误'}`)
+      setExportFeedback(`导出失败：${err instanceof Error ? err.message : '未知错误'}`, true)
     } finally {
       dataOperationRef.current = false
       setExportingUndo(false)
@@ -813,7 +839,8 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
                   </Pressable>
                 </View>
               ) : null}
-              {exportMessage ? <Text accessibilityLiveRegion="polite" style={styles.messageText}>{exportMessage}</Text> : null}
+              {exportMessage ? <Text accessibilityRole={exportFailed ? 'alert' : undefined} accessibilityLiveRegion="polite"
+                style={[styles.messageText, exportFailed && { color: theme.redInk }]}>{exportMessage}</Text> : null}
               {importMessage ? <Text accessibilityLiveRegion="polite" style={styles.messageText}>{importMessage}</Text> : null}
               <Text style={styles.rowCaption}>备份包含楼栋模板、旧版路线与训练成绩。原始传感器采样文件需单独导出。</Text>
             </View>
@@ -892,6 +919,7 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
 
       <FlowSheet
         visible={weightSheetOpen}
+        busy={weightSaving}
         title="调整估算体重（千克）"
         onClose={() => setWeightSheetOpen(false)}
       >
@@ -901,11 +929,15 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
               key={step}
               accessibilityRole="button"
               accessibilityLabel={`体重${step > 0 ? '加' : '减'}${Math.abs(step)}千克`}
+              disabled={weightSaving}
+              accessibilityState={{ disabled: weightSaving }}
               onPress={() => {
-                const base = Number.parseFloat(weightDraft) || Math.round(prefs?.bodyWeightKg ?? 65)
-                setWeightDraft(String(Math.min(200, Math.max(30, Math.round(base + step)))))
+                const raw = weightDraft.trim()
+                const base = /^\d{2,3}$/.test(raw) ? Number(raw) : Math.round(prefs?.bodyWeightKg ?? 65)
+                setWeightDraft(String(Math.min(200, Math.max(30, base + step))))
+                setWeightError('')
               }}
-              style={({ pressed }) => [styles.weightQuickChip, pressed && { opacity: sport.opacity.pressed }]}
+              style={({ pressed }) => [styles.weightQuickChip, { opacity: weightSaving ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 }]}
             >
               <Text style={styles.weightQuickText}>{step > 0 ? `+${step}` : String(step)}</Text>
             </Pressable>
@@ -914,16 +946,18 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
         <TextInput
           accessibilityLabel="输入体重（千克）"
           value={weightDraft}
-          onChangeText={setWeightDraft}
+          onChangeText={value => { setWeightDraft(value); setWeightError('') }}
           keyboardType="number-pad"
-          maxLength={3}
+          maxLength={16}
+          editable={!weightSaving}
           placeholder="30–200"
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={theme.mutedStrong}
           style={styles.weightInput}
           returnKeyType="done"
-          onSubmitEditing={commitWeightDraft}
+          onSubmitEditing={() => void commitWeightDraft()}
         />
-        <Button title="保存体重" onPress={commitWeightDraft} />
+        {weightError ? <Text accessibilityRole="alert" style={[styles.messageText, { color: theme.redInk }]}>{weightError}</Text> : null}
+        <Button title="保存体重" loading={weightSaving} onPress={() => void commitWeightDraft()} />
       </FlowSheet>
     </View>
   )
@@ -1020,6 +1054,7 @@ const makeStyles = (theme: Theme) =>
     rowCaption: { marginTop: 6, color: theme.mutedStrong, ...typography.caption },
     weightRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
@@ -1051,6 +1086,7 @@ const makeStyles = (theme: Theme) =>
     weightQuickRow: { flexDirection: 'row', gap: 8 },
     weightQuickChip: {
       flex: 1,
+      minWidth: 48,
       minHeight: 48,
       borderRadius: 12,
       backgroundColor: theme.surfaceSoft,

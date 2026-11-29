@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TextProps, View } from 'react-native'
+import { ActivityIndicator, KeyboardAvoidingView, ScrollView, Text, TextProps, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg'
 import { Header } from './Header'
@@ -56,22 +56,26 @@ export function CoachPage({
   back = true,
   children,
   hero,
+  scrollRef,
 }: {
   title: string
   back?: boolean
   children: React.ReactNode
   hero?: React.ReactNode
+  scrollRef?: React.Ref<ScrollView>
 }) {
   const t = useTheme()
   const insets = useSafeAreaInsets()
   const dockInset = useGlassDockInset()
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior="padding">
       <GlassBackdrop />
       <Header title={title} back={back} large={!back} />
       <ScrollView
+        ref={scrollRef}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: t.pagePaddingH,
           paddingTop: back ? sport.space.md : sport.space.xs,
@@ -92,16 +96,20 @@ export function CoachSection({
   right,
   children,
   card = false,
+  stackHeader = false,
 }: {
   title: string
   meta?: string
   right?: React.ReactNode
   children: React.ReactNode
   card?: boolean
+  stackHeader?: boolean
 }) {
   const t = useTheme()
   const header = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+    <View style={stackHeader
+      ? { alignItems: 'flex-start', gap: 4 }
+      : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
       <CoachText size="title" accessibilityRole="header" style={{ flexShrink: 1 }}>{title}</CoachText>
       {right ?? (meta ? <CoachText size="caption" tone="muted">{meta}</CoachText> : null)}
     </View>
@@ -142,6 +150,7 @@ export function useCoachData(navigation: { addListener: (event: 'focus', callbac
   const refresh = useCallback(async () => {
     const request = ++generation.current
     setError('')
+    setLoading(true)
     try {
       const workouts = await listWorkouts()
       const next = await syncCoachWorkouts(workouts)
@@ -210,7 +219,7 @@ export function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; ta
           </LinearGradient>
           {isMotionRing(t) ? (
             <LinearGradient id="coachWtStroke" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor={t.isDark ? t.brandVisual.ringStart : '#3388FF'} />
+              <Stop offset="0%" stopColor={t.isDark ? t.brandVisual.ringStart : t.brandText} />
               <Stop offset="100%" stopColor={t.isDark ? t.brandVisual.ringEnd : t.brand} />
             </LinearGradient>
           ) : null}

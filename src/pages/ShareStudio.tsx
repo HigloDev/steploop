@@ -105,6 +105,7 @@ export const SharePoster = React.forwardRef<View, PosterProps>(
     const floors = streak ? week?.floors ?? 0 : summary.totalFloors
     const ascent = streak ? week?.ascentM ?? 0 : summary.totalAscentM
     const textBase = { color: P.ink, fontSize: 14 * unit }
+    const footerText = { ...textBase, color: P.muted, fontSize: (compact ? 13 : 15) * unit, lineHeight: (compact ? 17 : 20) * unit, textAlign: 'center' as const, includeFontPadding: false }
     return <View ref={ref} collapsable={false} accessible accessibilityRole="image"
       accessibilityLabel={`成果海报：${floors} 层，日期 ${formatShareDate(workout.startedAt)}。地点与身份信息已隐藏。`}
       style={{ width, height: posterHeight, backgroundColor: P.background, overflow: 'hidden', borderRadius: 20 * unit }}>
@@ -121,27 +122,29 @@ export const SharePoster = React.forwardRef<View, PosterProps>(
           onError={() => onImageStatus?.('background', false)}
         />
       ) : null}
-      <View style={{ flex: 1, padding: 24 * unit, alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ flex: 1, padding: (compact ? 17 : 19) * unit, alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 * unit }}>
           {motionRing ? (
-            <MotionBrandBadge size={Math.round(34 * unit)}>
-              <BrandMark size={20 * unit} color="#FFFFFF" onLoad={() => onImageStatus?.('mark', true)} onError={() => onImageStatus?.('mark', false)} />
+            <MotionBrandBadge size={Math.round((compact ? 28 : 34) * unit)}>
+              <BrandMark size={19 * unit} color={theme.heroInk} onLoad={() => onImageStatus?.('mark', true)} onError={() => onImageStatus?.('mark', false)} />
             </MotionBrandBadge>
           ) : (
-            <BrandMark size={32 * unit} color={P.orange} onLoad={() => onImageStatus?.('mark', true)} onError={() => onImageStatus?.('mark', false)} />
+            <BrandMark size={(compact ? 28 : 32) * unit} color={P.orange} onLoad={() => onImageStatus?.('mark', true)} onError={() => onImageStatus?.('mark', false)} />
           )}
-          <Text allowFontScaling={false} style={{ ...textBase, fontSize: 28 * unit, fontWeight: '900' }}>循阶</Text>
+          <Text allowFontScaling={false} style={{ ...textBase, fontSize: (compact ? 23 : 28) * unit, fontWeight: '900', includeFontPadding: false }}>循阶</Text>
         </View>
-        <Text allowFontScaling={false} numberOfLines={2} style={{ ...textBase, fontSize: (compact ? 23 : 32) * unit, fontWeight: '900', textAlign: 'center', lineHeight: 38 * unit }}>{quote || (streak ? '这周也在向上' : '每一步向上')}</Text>
+        <Text allowFontScaling={false} numberOfLines={2} style={{ ...textBase, fontSize: (compact ? 22 : 28) * unit, fontWeight: '900', textAlign: 'center', lineHeight: (compact ? 27 : 34) * unit, includeFontPadding: false }}>{quote || (streak ? '这周也在向上' : '每一步向上')}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' }}>
-          <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 108 : 160) * unit, lineHeight: (compact ? 116 : 168) * unit, maxWidth: width * 0.65, includeFontPadding: false }}>{floors}</Text>
-          <Text allowFontScaling={false} style={{ color: P.orange, fontSize: 34 * unit, fontWeight: '900', marginLeft: 6 }}>层</Text>
+          <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 92 : 135) * unit, lineHeight: (compact ? 98 : 142) * unit, maxWidth: width * 0.65, includeFontPadding: false }}>{floors}</Text>
+          <Text allowFontScaling={false} style={{ color: P.orange, fontSize: (compact ? 25 : 32) * unit, fontWeight: '900', marginLeft: 6 * unit, includeFontPadding: false }}>层</Text>
         </View>
-        <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontWeight: '800', fontSize: (compact ? 18 : 22) * unit }}>实际爬升 <Text style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 24 : 28) * unit }}>{Math.round(ascent)}米</Text></Text>
-        {template === 'report' ? <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontSize: 12 * unit }}>{summary.totalSteps} 步 · 估算 {formatCalories(calories)} 千卡</Text> : null}
-        <View style={{ alignSelf: 'stretch', borderTopWidth: 1, borderTopColor: P.line, paddingTop: 12 * unit, alignItems: 'center', gap: 12 * unit }}>
-          <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontSize: (compact ? 14 : 16) * unit, fontWeight: '700' }}>{streak ? `本周训练 ${week?.workouts ?? 0} 次 · 连续 ${week?.consecutiveWeeks ?? 0} 周` : `净爬楼 ${formatDuration(summary.activeDurationMs)} · 完成 ${summary.completeRounds} 轮`}</Text>
-          <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontSize: 14 * unit }}>{formatShareDate(workout.startedAt).replace(/-/g, '.')}</Text>
+        <View style={{ alignItems: 'center', gap: 3 * unit }}>
+          <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontWeight: '800', fontSize: (compact ? 17 : 21) * unit, includeFontPadding: false }}>实际爬升 <Text style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 22 : 26) * unit }}>{Math.round(ascent)}米</Text></Text>
+          {template === 'report' ? <Text allowFontScaling={false} style={{ ...footerText, fontSize: 12 * unit }}>{summary.totalSteps} 步 · 估算 {formatCalories(calories)} 千卡</Text> : null}
+        </View>
+        <View style={{ alignSelf: 'stretch', borderTopWidth: 1, borderTopColor: P.line, paddingTop: (compact ? 6 : 9) * unit, alignItems: 'center', gap: (compact ? 4 : 7) * unit }}>
+          <Text allowFontScaling={false} style={{ ...footerText, fontWeight: '700' }}>{streak ? `本周训练 ${week?.workouts ?? 0} 次 · 连续 ${week?.consecutiveWeeks ?? 0} 周` : `净爬楼 ${formatDuration(summary.activeDurationMs)} · 完成 ${summary.completeRounds} 轮`}</Text>
+          <Text allowFontScaling={false} style={footerText}>{formatShareDate(workout.startedAt).replace(/-/g, '.')}</Text>
         </View>
       </View>
     </View>
@@ -168,7 +171,8 @@ export default function ShareStudioScreen({
 }: RootStackScreen<'ShareStudio'>) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
-  const { width: windowWidth } = useWindowDimensions()
+  const { width: windowWidth, fontScale } = useWindowDimensions()
+  const stackActions = windowWidth <= 340 && fontScale >= 1.2
   const styles = useThemeStyles(makeStyles)
   const [workout, setWorkout] = useState<ClimbWorkout | null>(null)
   const [summary, setSummary] = useState<WorkoutSummary | null>(null)
@@ -185,7 +189,7 @@ export default function ShareStudioScreen({
   const [posterAttempt, setPosterAttempt] = useState(0)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const posterWidth = Math.min(328, windowWidth - 64)
+  const posterWidth = Math.min(312, windowWidth - 64)
   const posterKey = JSON.stringify([getThemeKey(theme), template, ratio, quote, posterWidth, screenRoute.params.id, loadAttempt, posterAttempt])
   const poster = useMemo(() => ({ key: posterKey }), [posterKey])
   const latestPoster = useRef(poster)
@@ -508,7 +512,7 @@ export default function ShareStudioScreen({
             accessibilityLabel={item.replace('\n', '') || '无文案'}
             disabled={editorLocked}
             onPress={() => { if (!busyRef.current) setQuote(item) }}
-            style={[styles.option, getGlassSurfaceStyle(theme, 'card'), quote === item && styles.optionActive]}
+            style={[getGlassSurfaceStyle(theme, 'card'), styles.option, quote === item && styles.optionActive]}
           >
             <Text style={[styles.optionText, quote === item && styles.optionTextActive]}>{item.replace('\n', '') || '无文案'}</Text>
           </Pressable>)}
@@ -522,7 +526,7 @@ export default function ShareStudioScreen({
             accessibilityLabel={item + ' ' + (item === '4:5' ? '社交平台' : item === '3:4' ? '手机海报' : '方形图片')}
             disabled={editorLocked}
             onPress={() => { if (!busyRef.current) setRatio(item) }}
-            style={[styles.sizeOption, getGlassSurfaceStyle(theme, 'card'), ratio === item && styles.sizeOptionActive]}
+            style={[getGlassSurfaceStyle(theme, 'card'), styles.sizeOption, ratio === item && styles.sizeOptionActive]}
           >
             <Text style={[styles.sizeValue, ratio === item && styles.sizeValueActive]}>{item}</Text>
             <Text style={styles.sizeHint}>{item === '4:5' ? '社交平台' : item === '3:4' ? '手机海报' : '方形图片'}</Text>
@@ -534,12 +538,12 @@ export default function ShareStudioScreen({
           <Button title="复制数据" variant="secondary" disabled={busyAction !== null} onPress={copyWorkoutData} />
         </Disclosure>
       </ScrollView>
-      <View style={[styles.dock, getGlassSurfaceStyle(theme, 'overlay'), { paddingBottom: insets.bottom + 12 }]}>
+      <View style={[getGlassSurfaceStyle(theme, 'overlay'), styles.dock, stackActions && { flexDirection: 'column', gap: 8 }, { paddingBottom: insets.bottom + 12 }]}>
         <Button
           title={busyAction === 'save' ? '保存中…' : '保存图片'}
           variant="secondary"
           fullWidth={false}
-          style={styles.dockButton}
+          style={!stackActions && styles.dockButton}
           accessibilityLabel="保存图片到相册"
           accessibilityState={{ disabled: exportDisabled, busy: busyAction === 'save' }}
           disabled={exportDisabled}
@@ -548,7 +552,7 @@ export default function ShareStudioScreen({
         <Button
           title={busyAction === 'share' ? '生成中…' : '立即分享'}
           fullWidth={false}
-          style={styles.dockButton}
+          style={!stackActions && styles.dockButton}
           accessibilityLabel="立即分享海报"
           accessibilityState={{ disabled: exportDisabled, busy: busyAction === 'share' }}
           disabled={exportDisabled}
@@ -592,6 +596,6 @@ const makeStyles = (theme: Theme) =>
     sizeHint: { marginTop: 4, color: theme.mutedStrong, fontSize: 12, lineHeight: 18, textAlign: 'center' },
     copyNote: { color: theme.mutedStrong, fontSize: 14, lineHeight: 21, marginBottom: 16 },
     outcomeText: { color: theme.mutedStrong, fontSize: 14, lineHeight: 21 },
-    dock: { flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingTop: 8, backgroundColor: theme.paper, borderTopWidth: 0, borderTopColor: theme.line },
-    dockButton: { flex: 1 },
+    dock: { flexDirection: 'row', gap: 12, paddingHorizontal: 20, paddingTop: 8, backgroundColor: theme.card, borderRadius: 0, borderWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line },
+    dockButton: { flex: 1, minWidth: 0 },
   })

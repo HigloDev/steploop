@@ -235,9 +235,17 @@ function find(tree, predicate) {
 function holdHarness({ immediate = false, holdMs = 1200 } = {}) {
   const hooks = runtime()
   let confirmations = 0, haptics = 0
+  const appState = {
+    currentState: 'active',
+    listener: null,
+    addEventListener(_event, listener) {
+      this.listener = listener
+      return { remove: () => { this.listener = null } }
+    },
+  }
   const visuals = []
   const { HoldToConfirm } = load('src/components/workout-ui.tsx', {
-    react: hooks.react, 'react-native': native,
+    react: hooks.react, 'react-native': { ...native, AppState: appState },
     'react-native-svg': {
       default: 'Svg',
       Circle: 'Circle',
@@ -259,7 +267,9 @@ function holdHarness({ immediate = false, holdMs = 1200 } = {}) {
     '../theme': themeTokens, './ui': { useReduceMotion: () => immediate },
   })
   const button = hooks.render(() => HoldToConfirm({ label: '长按放弃本次', holdMs, onConfirm: () => confirmations++ }))
-  return { button: button.props, finishVisuals: () => visuals.forEach(fn => fn()), get confirmations() { return confirmations }, get haptics() { return haptics } }
+  return { button: button.props, finishVisuals: () => visuals.forEach(fn => fn()),
+    moveTo: state => { appState.currentState = state; appState.listener?.(state) },
+    get confirmations() { return confirmations }, get haptics() { return haptics } }
 }
 
 test('Reduce Motion cannot turn a destructive long press into a tap', () => {
@@ -282,6 +292,18 @@ test('visual completion after cancellation cannot authorize an action', () => {
   h.button.onPressOut()
   h.finishVisuals()
   assert.equal(h.confirmations, 0)
+})
+
+test('backgrounding cancels an in-flight hold even without an accessibility alert', () => {
+  const h = holdHarness()
+  h.button.onPressIn()
+  h.moveTo('background')
+  h.moveTo('active')
+  h.button.onLongPress()
+  assert.equal(h.confirmations, 0)
+  h.button.onPressIn()
+  h.button.onLongPress()
+  assert.equal(h.confirmations, 1)
 })
 
 test('custom hold duration is passed to native timing and only activate is accepted from a screen reader', () => {

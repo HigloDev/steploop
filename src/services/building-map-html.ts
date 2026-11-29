@@ -11,9 +11,14 @@ const defaultCenter = { longitude: 118.0253, latitude: 27.7559 }
 const amapPreviewOrigin = 'https://www.amap.com'
 const previewPath = '/ssr/embed/'
 
+function validCoordinates(location: RouteLocation | undefined): location is RouteLocation {
+  return !!location && Number.isFinite(location.longitude) && Math.abs(location.longitude) <= 180 &&
+    Number.isFinite(location.latitude) && Math.abs(location.latitude) <= 90
+}
+
 export function buildingMapPreviewUrl(query: string, location?: RouteLocation) {
   // The embedded view expects AMap coordinates. Device GPS coordinates need conversion.
-  const { longitude, latitude } = location?.source === 'map' ? location : defaultCenter
+  const { longitude, latitude } = validCoordinates(location) && location.source === 'map' ? location : defaultCenter
   const keyword = query.trim()
   const params = `lng=${longitude}&lat=${latitude}&platform=pc&src=steploop`
   return keyword
@@ -34,8 +39,9 @@ export function isBuildingMapPreviewUrl(url: string) {
 type MapTheme = Pick<Theme, 'paper' | 'brand' | 'onBrand' | 'isDark'>
 
 export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
-  const mapCenter = initial?.source === 'map' ? initial : defaultCenter
-  const gpsCenter = initial?.source === 'gps' ? [initial.longitude, initial.latitude] : null
+  const location = validCoordinates(initial) ? initial : undefined
+  const mapCenter = location?.source === 'map' ? location : defaultCenter
+  const gpsCenter = location?.source === 'gps' ? [location.longitude, location.latitude] : null
   const security = JSON.stringify(amapSecurityCode ?? '').replace(/</g, '\\u003c')
   const mapStyle = theme.isDark ? 'amap://styles/dark' : 'amap://styles/normal'
   return `<!doctype html>
@@ -47,18 +53,19 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
   #pin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);pointer-events:none;z-index:2}
 </style>
 <div id="map" aria-label="楼栋选点地图"></div>
-<svg id="pin" width="32" height="42" viewBox="0 0 32 42" aria-hidden="true">
-  <path fill="${theme.brand}" d="M16 0C7 0 0 7 0 16C0 27 16 42 16 42S32 27 32 16C32 7 25 0 16 0Z"/>
+<svg id="pin" width="34" height="44" viewBox="-1 -1 34 44" aria-hidden="true">
+  <path fill="${theme.brand}" stroke="${theme.onBrand}" stroke-width="1.5" d="M16 0C7 0 0 7 0 16C0 27 16 42 16 42S32 27 32 16C32 7 25 0 16 0Z"/>
   <circle cx="16" cy="16" r="6" fill="${theme.onBrand}"/>
 </svg>
 <script>
-  const send = data => window.ReactNativeWebView.postMessage(JSON.stringify(data));
-  const failMap = () => send({type:'map-error'});
+  const send = data => window.ReactNativeWebView?.postMessage(JSON.stringify(data));
+  const failMap = () => { send({type:'map-error'}); };
+  window.onerror = failMap;
   window._AMapSecurityConfig = {securityJsCode:${security}};
 </script>
 <script src="https://webapi.amap.com/maps?v=2.0&amp;key=${encodeURIComponent(amapKey ?? '')}" onerror="failMap()"></script>
 <script>
-(() => {
+try { (() => {
   if (typeof AMap === 'undefined') { failMap(); return; }
   const map = new AMap.Map('map', {
     center:${JSON.stringify([mapCenter.longitude, mapCenter.latitude])}, zoom:16, viewMode:'2D', resizeEnable:true,
@@ -66,12 +73,16 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
   });
   let geocoder;
   let ready = false;
-  let selected = ${initial?.source === 'map'};
+  let selected = ${location?.source === 'map'};
   let revision = 0;
   let lastPoint;
   let addressTimer;
   let activeSearch;
   let locateId;
+
+  const finitePoint = (lng, lat) => Number.isFinite(lng) && Math.abs(lng) <= 180 && Number.isFinite(lat) && Math.abs(lat) <= 90;
+  const usablePoint = point => point && typeof point.getLng === 'function' && typeof point.getLat === 'function' &&
+    finitePoint(point.getLng(), point.getLat());
 
   function cancelSearch() {
     if (!activeSearch) return;
@@ -88,7 +99,7 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
     if (selected) send({type:'moving'});
   }
   function pick(point, address) {
-    if (!ready || !point) return;
+    if (!ready || !usablePoint(point)) return;
     const lng = point.getLng(), lat = point.getLat();
     lastPoint = [lng, lat];
     const id = ++revision;
@@ -104,6 +115,7 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
     }, 320);
   }
   function centerOn(point, address) {
+    if (!usablePoint(point)) return;
     selected = true;
     startMoving();
     pick(point, address);
@@ -113,7 +125,7 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
     if (ready) return;
     ready = true;
     send({type:'map-ready'});
-    const initialAddress = ${JSON.stringify(initial?.address ?? '').replace(/</g, '\\u003c')};
+    const initialAddress = ${JSON.stringify(location?.address ?? '').replace(/</g, '\\u003c')};
     const initialGps = ${JSON.stringify(gpsCenter)};
     if (selected) pick(map.getCenter(), initialAddress);
     if (initialGps) {
@@ -159,7 +171,7 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
         fail('高德地址搜索暂不可用，可以重试或在地图上选点。');
         return;
       }
-      if (status !== 'complete' || !match || !match.location) {
+      if (status !== 'complete' || !match || !usablePoint(match.location)) {
         fail('没有找到这个地址，请输入城市和更具体的地址。');
         return;
       }
@@ -170,18 +182,19 @@ export function buildingMapHtml(theme: MapTheme, initial?: RouteLocation) {
   };
   window.cancelBuildingLocate = () => { locateId = undefined; };
   window.locateBuildingMap = (lng,lat,id) => {
+    if (!finitePoint(lng, lat)) { send({type:'locate-error', id}); return; }
     locateId = id;
     AMap.convertFrom([lng,lat], 'gps', (status, result) => {
       if (locateId !== id) return;
       locateId = undefined;
       const point = result && result.locations && result.locations[0];
-      if (status === 'complete' && point) {
+      if (status === 'complete' && usablePoint(point)) {
         centerOn(point);
         send({type:'locate-done', id});
       } else send({type:'locate-error', id});
     });
   };
-})();
+})(); } catch (error) { failMap(); }
 </script>
 </html>`
 }

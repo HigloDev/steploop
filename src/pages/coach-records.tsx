@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Alert, Pressable, StyleSheet, View } from 'react-native'
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { RootStackScreen } from '../navigation/types'
 import { Button, Field } from '../components/ui'
 import { UIIcon } from '../components/ui-icon'
@@ -17,6 +17,9 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
   const [tab, setTab] = useState<'weight' | 'workouts' | 'reviews'>(route.params?.tab ?? 'weight')
   const [date, setDate] = useState(today), [weight, setWeight] = useState(''), [count, setCount] = useState(20)
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), lock = useRef(false)
+  const [formError, setFormError] = useState('')
+  const scrollRef = useRef<ScrollView>(null)
+  const formY = useRef(0)
   const [available, setAvailable] = useState(new Set<string>())
   useEffect(() => {
     let live = true
@@ -38,14 +41,14 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
   const save = async () => {
     if (lock.current) return
     const number = decimalNumber(weight)
-    if (!isDateKey(date) || date > todayKey()) { data.setError('请填写有效的称重日期，例如 2026-10-27；不能填写未来日期。'); return }
-    if (!Number.isFinite(number) || number < 30 || number > 250) { data.setError('请填写 30–250 公斤之间的实际体重。'); return }
-    lock.current = true; setBusy(true); data.setError(''); setMessage('')
+    if (!isDateKey(date) || date > todayKey()) { setFormError('请填写有效的称重日期，例如 2026-10-27；不能填写未来日期。'); return }
+    if (!Number.isFinite(number) || number < 30 || number > 250) { setFormError('请填写 30–250 公斤之间的实际体重。'); return }
+    lock.current = true; setBusy(true); setFormError(''); setMessage('')
     try {
       const next = await saveWeighIn(date, Math.round(number * 10) / 10, Date.now())
       data.setState(next); setMessage('已保存 ' + date + ' 的体重。'); setWeight('')
       await syncPreference(next)
-    } catch (e) { data.setError(e instanceof Error ? e.message : '保存失败，输入已保留。') }
+    } catch (e) { setFormError(e instanceof Error ? e.message : '保存失败，输入已保留。') }
     finally { lock.current = false; setBusy(false) }
   }
   const remove = async (id: string) => {
@@ -65,8 +68,8 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
   const visibleWorkouts = workouts.slice(0, count)
   const visibleReviews = reviews.slice(0, count)
 
-  return <CoachPage title="体重与课程记录">
-    <NativeChoice value={tab} disabled={busy} onChange={value => { setTab(value); setCount(20); setMessage('') }} options={[
+  return <CoachPage title="体重与课程记录" scrollRef={scrollRef}>
+    <NativeChoice value={tab} disabled={busy} onChange={value => { setTab(value); setCount(20); setMessage(''); setFormError('') }} options={[
       { value: 'weight', label: '体重' }, { value: 'workouts', label: '训练' }, { value: 'reviews', label: '复盘' },
     ]} />
     <CoachMessage error={data.error} loading={data.loading && !s} retry={() => void data.refresh()} />
@@ -87,6 +90,7 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
           <WeightTrend readings={weights} target={e?.courseId === 'weight' ? e.targetWeightKg : undefined} />
         </View>
 
+        <View onLayout={event => { formY.current = event.nativeEvent.layout.y }}>
         <CoachSection card title="记录一次体重">
           {/* 快捷日期切换，免去手机反复手打 YYYY-MM-DD */}
           <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -120,12 +124,14 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
               </Pressable>
             ))}
           </View>
-          <Field label="称重日期（年-月-日）" value={date} onChangeText={setDate} placeholder="例如 2026-10-27" />
-          <Field label="体重（公斤，精确到0.1）" value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="例如 79.8" />
+          <Field label="称重日期（年-月-日）" value={date} onChangeText={value => { setDate(value); setFormError('') }} editable={!busy} placeholder="例如 2026-10-27" />
+          <Field label="体重（公斤，精确到0.1）" value={weight} onChangeText={value => { setWeight(value); setFormError('') }} editable={!busy} keyboardType="decimal-pad" placeholder="例如 79.8" />
           <CoachText size="caption" tone="muted">{weights.some(w => w.date === date) ? '这一天已有记录，保存会更新这一天的体重。' : '一天保留一条记录。尽量在相近时间和条件下称重，至少每周一次。'}</CoachText>
+          {formError ? <CoachText size="small" tone="error" accessibilityRole="alert">{formError}</CoachText> : null}
           <Button title={weights.some(w => w.date === date) ? '更新这天的体重' : '保存称重'} disabled={busy} loading={busy} onPress={() => void save()} />
           {message ? <CoachText size="small" tone="good" accessibilityLiveRegion="polite">{message}</CoachText> : null}
         </CoachSection>
+        </View>
 
         <CoachSection card title="称重记录" meta={`${weights.length} 条`}>
           {!weights.length ? <CoachText size="small" tone="muted">还没有称重记录。没有记录的日子会保持空白。</CoachText> : null}
@@ -151,8 +157,14 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
                   accessibilityRole="button"
                   accessibilityLabel={'编辑' + w.date + '的体重'}
                   disabled={busy}
-                  onPress={() => { setDate(w.date); setWeight(w.weightKg.toString()); setMessage('已选中 ' + w.date + '，请在上方编辑并保存。') }}
-                  style={({ pressed }) => ({ minHeight: t.tapMin, paddingHorizontal: 6, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+                  onPress={() => {
+                    setDate(w.date)
+                    setWeight(w.weightKg.toString())
+                    setFormError('')
+                    setMessage('已选中 ' + w.date + '，可编辑并保存。')
+                    scrollRef.current?.scrollTo({ y: Math.max(0, formY.current - 8), animated: true })
+                  }}
+                  style={({ pressed }) => ({ minWidth: t.tapMin, minHeight: t.tapMin, alignItems: 'center', justifyContent: 'center', opacity: busy ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 })}
                 >
                   <CoachText size="small" tone="accent" style={{ fontWeight: '600' }}>编辑</CoachText>
                 </Pressable>
@@ -163,7 +175,7 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
                   onPress={() => Alert.alert('删除这次称重？', w.date + ' 的 ' + w.weightKg + ' 公斤将被删除，已保存复盘中的快照会保留。', [
                     { text: '取消', style: 'cancel' }, { text: '删除', style: 'destructive', onPress: () => void remove(w.id) },
                   ])}
-                  style={({ pressed }) => ({ minHeight: t.tapMin, paddingHorizontal: 6, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+                  style={({ pressed }) => ({ minWidth: t.tapMin, minHeight: t.tapMin, alignItems: 'center', justifyContent: 'center', opacity: busy ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 })}
                 >
                   <CoachText size="small" tone="error" style={{ fontWeight: '600' }}>删除</CoachText>
                 </Pressable>
@@ -191,7 +203,7 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
                 <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                   <CoachText style={{ fontWeight: '600' }}>{enrollment ? courseById(enrollment.courseId).name : '课程训练'}</CoachText>
                   <CoachText size="small">{localDate(w.endedAt)} · 净上爬 {minutesText(w.minutes)} 分钟 · {w.floors} 层</CoachText>
-                  <CoachText size="caption" tone={w.effort ? 'muted' : 'accent'}>
+                  <CoachText size="caption" tone={!w.effort && canOpen ? 'accent' : 'muted'}>
                     {w.effort ? `训练感受：${effortText[w.effort]}` : canOpen ? '未填写感受，点按查看并记录' : '原始训练明细已不在本机，课程记录仍保留'}
                   </CoachText>
                 </View>

@@ -449,3 +449,18 @@ test('actual goal form restores unfinished input on a fresh mount', async () => 
   assert.equal(restored.nodes().find(n => n.type === 'Field' && n.props.label === '当前体重（公斤）').props.value, '81.2')
   assert.equal(restored.navigations.length, 0)
 })
+
+test('corrupt goal draft is reported but default form can still save', async () => {
+  const e = environment()
+  e.store.set(e.service.COACH_DRAFT_KEY + ':goal:weight:new', '{invalid')
+  const page = await mountGoal(e)
+  assert.ok(page.nodes().some(n => n.props.accessibilityRole === 'alert' && n.props.children.includes('目标草稿读取失败，已按默认内容开始。')))
+  await page.fill('当前体重（公斤）', '80')
+  await page.fill('身高（厘米）', '175')
+  await page.fill('阶段目标体重（公斤）', '76')
+  await page.confirm('我已满18岁')
+  await page.confirm('目前适合自行运动')
+  await page.save()
+  assert.equal(page.navigations.length, 1)
+  assert.equal((await e.service.getCoachState()).enrollments[0].targetWeightKg, 76)
+})

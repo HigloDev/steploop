@@ -35,6 +35,7 @@ export interface GlassTokens {
   cardOpacity: number
   featureOpacity: number
   overlayOpacity: number
+  dockOpacity: number
   blurIntensity: number
   blurReductionFactor: number
   stroke: string
@@ -195,6 +196,7 @@ const glassLightBase: GlassTokens = {
   cardOpacity: 0.64,
   featureOpacity: 0.82,
   overlayOpacity: 0.46,
+  dockOpacity: 0.94,
   blurIntensity: 63,
   blurReductionFactor: 4,
   stroke: 'rgba(20, 38, 63, 0.16)',
@@ -210,6 +212,7 @@ const glassDarkBase: GlassTokens = {
   cardOpacity: 0.74,
   featureOpacity: 0.88,
   overlayOpacity: 0.61,
+  dockOpacity: 0.90,
   blurIntensity: 60,
   blurReductionFactor: 4,
   stroke: 'rgba(242, 247, 255, 0.18)',
@@ -450,6 +453,12 @@ function luminance(hex: string): number {
   return r * 0.2126 + g * 0.7152 + b * 0.0722
 }
 
+function contrastRatio(first: string, second: string): number {
+  const a = luminance(first) + 0.05
+  const b = luminance(second) + 0.05
+  return Math.max(a, b) / Math.min(a, b)
+}
+
 function mix(first: string, second: string, weight: number): string {
   const a = rgbChannels(first)
   const b = rgbChannels(second)
@@ -461,15 +470,22 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-/** 长按填充色：深底白字时明显压深，亮底深字时明显提亮，保证视觉推进可见且保持高对比度。 */
+/** 压深长按填充；深色前景的可读性优先限制压深幅度。 */
 function computePressedFill(fill: string, ink: string): string {
-  return luminance(ink) > 0.5 ? mix(fill, '#000000', 0.28) : mix(fill, '#FFFFFF', 0.34)
+  const inkLuminance = luminance(ink)
+  if (inkLuminance > 0.5) return mix(fill, '#000000', 0.28)
+  for (let step = 24; step > 0; step -= 1) {
+    const pressed = mix(fill, '#000000', step / 100)
+    if (contrastRatio(pressed, ink) >= 4.5) return pressed
+  }
+  return mix(fill, '#FFFFFF', 0.24)
 }
 
 function paintTheme(base: Theme, paint: SkinPaint, skinId: SkinId): Theme {
   const { backdrop, ...colors } = paint
   const motionRing = skinId === 'motion-ring'
-  const brandSoft = mix(colors.card, colors.brand, base.isDark ? 0.14 : 0.09)
+  const tintSeed = base.isDark ? colors.brand : colors.brandText
+  const brandSoft = mix(colors.card, tintSeed, base.isDark ? 0.14 : 0.09)
   const line = mix(colors.card, colors.ink, base.isDark && motionRing ? 0.24 : 0.22)
   const lineSoft = mix(colors.card, colors.ink, 0.12)
   const shadowSoft = { ...base.shadowSoft, shadowColor: colors.ink }
@@ -522,13 +538,13 @@ function paintTheme(base: Theme, paint: SkinPaint, skinId: SkinId): Theme {
     inkSoft: mix(colors.ink, colors.paper, 0.14),
     mutedStrong: mix(colors.ink, colors.paper, 0.23),
     cardSoft: base.isDark ? mix(colors.card, colors.ink, 0.05) : mix(colors.card, colors.paper, 0.65),
-    surfaceSoft: mix(colors.card, colors.brand, base.isDark ? 0.12 : 0.085),
+    surfaceSoft: mix(colors.card, tintSeed, base.isDark ? 0.12 : 0.085),
     line,
     lineSoft,
     brandInk: colors.brandText,
     brandBright: colors.brand,
     brandSoft,
-    brandTint: mix(colors.card, colors.brand, 0.25),
+    brandTint: mix(colors.card, tintSeed, 0.25),
     heroLine: mix(colors.heroSurface, colors.heroInk, 0.22),
     energy: colors.brandText,
     infoSoft: brandSoft,
@@ -640,6 +656,33 @@ export function getPrimaryActionPaint(theme: Theme): { fill: string; ink: string
     : { fill: theme.brand, ink: theme.onBrand }
 }
 
+const dockSelectionPaints = new WeakMap<Theme, { fill: string; ink: string; stroke: string }>()
+export function getDockSelectionPaint(theme: Theme): { fill: string; ink: string; stroke: string } {
+  const cached = dockSelectionPaints.get(theme)
+  if (cached) return cached
+  const motionRing = isMotionRing(theme)
+  const ink = theme.isDark && getThemeSkinId(theme) === 'eva-unit-01' ? getPrimaryActionPaint(theme).fill : theme.brandText
+  const seed = motionRing && theme.isDark ? theme.brandVisual.ringEnd : theme.brand
+  const maximum = theme.isDark ? (motionRing ? 22 : 29) : (motionRing ? 14 : 16)
+  let fill = theme.card
+  for (let step = maximum; step > 0; step -= 1) {
+    const candidate = mix(theme.card, seed, step / 100)
+    if (contrastRatio(ink, candidate) >= 4.5) { fill = candidate; break }
+  }
+  const shadowFloor = mix(theme.card, theme.isDark ? '#FFFFFF' : '#000000', 1 - theme.glass.dockOpacity)
+  let stroke = ink
+  for (let step = 44; step > 0; step -= 1) {
+    const candidate = mix(ink, fill, step / 100)
+    if (contrastRatio(candidate, fill) >= 3 && contrastRatio(candidate, shadowFloor) >= 3) {
+      stroke = candidate
+      break
+    }
+  }
+  const paint = { fill, ink, stroke }
+  dockSelectionPaints.set(theme, paint)
+  return paint
+}
+
 export function getWeekBarFill(theme: Theme, today: boolean): string {
   const skin = getThemeSkinId(theme)
   if (skin === 'motion-ring') return today ? theme.heroAccent : theme.brandVisual.ringStart
@@ -688,7 +731,7 @@ export function getWorkoutPalette(theme: Theme): WorkoutPalette {
     good: theme.isDark ? '#3ddc84' : theme.success,
     warn: theme.isDark ? '#ffc542' : theme.amberInk,
     danger: theme.isDark ? '#ff6f6a' : theme.redInk,
-    dangerFill: theme.redSoft,
+    dangerFill: theme.isDark ? theme.redChip : mix(theme.paper, theme.red, 0.22),
     estimate: theme.isDark ? '#ffc542' : theme.amberInk,
   }
   workoutThemeCache.set(theme, palette)

@@ -107,7 +107,7 @@ export function Card({ children, raised = false, style }: CardProps) {
   const theme = useTheme()
   const styles = useThemeStyles(makeStyles)
   return (
-    <View style={[styles.card, getGlassSurfaceStyle(theme, raised ? 'feature' : 'card'), raised && styles.cardRaised, style]}>
+    <View style={[getGlassSurfaceStyle(theme, raised ? 'feature' : 'card'), styles.card, raised && styles.cardRaised, style]}>
       {children}
     </View>
   )
@@ -142,6 +142,7 @@ interface FieldProps {
   keyboardType?: 'default' | 'numeric' | 'number-pad' | 'decimal-pad'
   multiline?: boolean
   numberOfLines?: number
+  editable?: boolean
   style?: ViewStyle
 }
 
@@ -153,6 +154,7 @@ export function Field({
   keyboardType = 'default',
   multiline = false,
   numberOfLines,
+  editable = true,
   style,
 }: FieldProps) {
   const theme = useTheme()
@@ -162,11 +164,13 @@ export function Field({
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
+        accessibilityState={{ disabled: !editable }}
+        editable={editable}
         style={[styles.input, multiline && styles.inputMultiline]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={theme.muted}
+        placeholderTextColor={theme.mutedStrong}
         keyboardType={keyboardType}
         multiline={multiline}
         numberOfLines={multiline ? (numberOfLines ?? 3) : undefined}
@@ -306,9 +310,7 @@ const makeStyles = (theme: Theme) =>
       opacity: 0.42,
     },
     card: {
-      backgroundColor: theme.card,
       padding: 18,
-      borderRadius: theme.radius.md,
     },
     cardRaised: {
       padding: 16,
@@ -338,7 +340,7 @@ const makeStyles = (theme: Theme) =>
     },
     fieldLabel: {
       ...typography.label,
-      color: theme.muted,
+      color: theme.mutedStrong,
       marginBottom: 8,
     },
     input: {
