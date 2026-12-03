@@ -16,13 +16,14 @@ export function describeReading(value: string) {
 }
 
 export const DigitRun = memo(function DigitRun({
-  value, fontSize, lineHeight, color, minWidthEm = 0, accessibilityLabel, unit, unitStyle, unitGap = 4, align = 'center',
+  value, fontSize, lineHeight, color, minWidthEm = 0, fitDigits = 0, accessibilityLabel, unit, unitStyle, unitGap = 4, align = 'center',
 }: {
   value: string
   fontSize: number
   lineHeight: number
   color: string
   minWidthEm?: number
+  fitDigits?: number
   accessibilityLabel?: string
   unit?: string
   unitStyle?: StyleProp<TextStyle>
@@ -38,7 +39,10 @@ export const DigitRun = memo(function DigitRun({
   // Measure the container and unit, whose widths are independent of the number of digits.
   // A new hundreds or minutes column can then use the available space on its first frame.
   const roomForDigits = (availableWidth ?? Infinity) - (unit ? unitWidth + unitGap : 0)
-  const fittedSize = Math.min(requestedSize, Math.max(1, roomForDigits) / widthEm)
+  // Size the floor face for three digits on a narrow device before the user gets
+  // there. The visible number still takes only the columns it actually needs.
+  const fitWidthEm = Math.max(widthEm, fitDigits * columnWidth('0'))
+  const fittedSize = Math.min(requestedSize, Math.max(1, roomForDigits) / fitWidthEm)
   return (
     <View
       style={[styles.available, { justifyContent: align }]}

@@ -151,7 +151,7 @@ test('live digits keep their columns across the basement, minute boundaries and 
     '../theme': themeTokens,
   })
   const render = (value, minWidthEm = 0, unit) => hooks.render(() => DigitRun({
-    value, minWidthEm, unit, color: '#222', fontSize: 80, lineHeight: 84,
+    value, minWidthEm, unit, fitDigits: unit ? 3 : 0, color: '#222', fontSize: 80, lineHeight: 84,
     accessibilityLabel: describeReading(value),
   }))
   const style = element => Object.assign({}, ...element.props.style)
@@ -182,6 +182,9 @@ test('live digits keep their columns across the basement, minute boundaries and 
   const narrow = cells(render('108', 1.1, '楼')).map(style)
   assert.ok(narrow.every(cell => cell.fontSize === narrow[0].fontSize && cell.fontSize < 80))
   assert.ok(narrow.reduce((sum, cell) => sum + cell.width, 0) <= 80.001)
+  const narrowDouble = style(cells(render('99', 1.1, '楼'))[0])
+  assert.equal(narrowDouble.fontSize, narrow[0].fontSize)
+  assert.equal(narrowDouble.lineHeight, narrow[0].lineHeight, 'the calibration button stays put at floor 100')
 })
 
 test('choice controls fit measured labels at larger font sizes and reflow when the actual space runs out', () => {

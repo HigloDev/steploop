@@ -55,7 +55,7 @@ export const FloorReadout = memo(function FloorReadout({ value, unit, size, trac
       testID="workout-floor-readout"
     >
       <DigitRun value={String(value)} color={P.brandInk} fontSize={size} lineHeight={Math.ceil(size * 1.05)}
-        align="flex-start" minWidthEm={1.1} unit={unit} unitStyle={styles.floorUnit} unitGap={sport.space.sm} />
+        align="flex-start" minWidthEm={1.1} fitDigits={3} unit={unit} unitStyle={styles.floorUnit} unitGap={sport.space.sm} />
     </Animated.View>
   )
 })
