@@ -49,6 +49,9 @@ function runtime() {
 // These dependencies paint RN views. The harness still executes the real
 // route, form, persistence, and accessibility handlers below.
 const visualMocks = {
+  '../components/brand-wordmark': { BrandWordmark: 'BrandWordmark' },
+  '../components/metric-text': { MetricText: 'MetricText' },
+  '../components/data-refresh-region': { DataRefreshRegion: 'DataRefreshRegion' },
   '../components/motion-pressable': { MotionPressable: 'Pressable' },
   'expo-blur': { BlurTargetView: 'BlurTargetView', BlurView: 'BlurView' },
   '../components/glass-material': {
@@ -96,6 +99,32 @@ function load(file, mocks) {
   return loaded.exports
 }
 
+test('live reduce-motion events win over a stale startup read and controls share one listener', async () => {
+  let emit, resolveInitial, subscribe, subscriptions = 0, removals = 0
+  const preference = load('src/hooks/use-reduce-motion.ts', {
+    react: { useSyncExternalStore: (sub, get) => { subscribe = sub; return get() } },
+    'react-native-reanimated': { useReducedMotion: () => true },
+    'react-native': { AccessibilityInfo: {
+      addEventListener: (_type, cb) => { subscriptions++; emit = cb; return { remove: () => removals++ } },
+      isReduceMotionEnabled: () => new Promise(resolve => { resolveInitial = resolve }),
+    } },
+  })
+  assert.equal(preference.useReduceMotion(), true)
+  const offA = subscribe(() => {})
+  const offB = subscribe(() => {})
+  assert.equal(subscriptions, 1)
+  emit(false)
+  resolveInitial(true)
+  await Promise.resolve()
+  assert.equal(preference.useReduceMotion(), false)
+  emit(true)
+  assert.equal(preference.useReduceMotion(), true)
+  offA()
+  assert.equal(removals, 0)
+  offB()
+  assert.equal(removals, 1)
+})
+
 const native = {
   Platform: { OS: 'android', Version: 35 },
   Pressable: 'Pressable', Text: 'Text', View: 'View', ScrollView: 'ScrollView', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
@@ -112,6 +141,47 @@ const themeTokens = load('src/theme.ts', {
   },
   './skin-catalog': skinCatalog,
   './appearance': { useAppearance: () => ({ skinId: 'glacier-glass', mode: 'system' }) },
+})
+
+test('live digits keep their columns across the basement, minute boundaries and large font settings', () => {
+  const hooks = runtime()
+  const { DigitRun, describeReading } = load('src/components/digit-run.tsx', {
+    react: hooks.react,
+    'react-native': { ...native, useWindowDimensions: () => ({ fontScale: 1.3 }) },
+    '../theme': themeTokens,
+  })
+  const render = (value, minWidthEm = 0, unit) => hooks.render(() => DigitRun({
+    value, minWidthEm, unit, color: '#222', fontSize: 80, lineHeight: 84,
+    accessibilityLabel: describeReading(value),
+  }))
+  const style = element => Object.assign({}, ...element.props.style)
+  const run = view => view.props.children[0]
+  const cells = view => run(view).props.children.flat()
+  const width = value => style(run(render(value, 1.1))).width
+  const measure = (element, width) => element.props.onLayout({ nativeEvent: { layout: { width } } })
+  assert.equal(width('-5'), width('1'))
+  assert.equal(width('9'), width('11'))
+  assert.ok(width('100') > width('99'))
+  const floor = render('99', 1.1, '楼')
+  assert.equal(style(floor).width, '100%', 'measure the available row, independent of the reading')
+  measure(floor, 225)
+  measure(floor.props.children[1], 26)
+  const oldSize = style(cells(render('99', 1.1, '楼'))[0]).fontSize
+  assert.equal(style(cells(render('100', 1.1, '楼'))[0]).fontSize, oldSize, 'no transient shrink on the first three-digit frame')
+  const clock = render('99:59')
+  measure(clock, 350)
+  const minute = render('99:59')
+  const next = render('100:00')
+  assert.deepEqual(cells(minute).map(item => style(item).width), cells(render('11:11')).map(item => style(item).width))
+  assert.ok(style(run(next)).width > style(run(minute)).width)
+  assert.equal(style(cells(next)[0]).fontSize, style(cells(minute)[0]).fontSize)
+  assert.equal(next.props.accessibilityLabel, '100 分 0 秒')
+  assert.ok(cells(next).every(cell => !cell.props.accessible))
+  // Three digits in a narrow row shrink together, including when the system uses large text.
+  measure(floor, 110)
+  const narrow = cells(render('108', 1.1, '楼')).map(style)
+  assert.ok(narrow.every(cell => cell.fontSize === narrow[0].fontSize && cell.fontSize < 80))
+  assert.ok(narrow.reduce((sum, cell) => sum + cell.width, 0) <= 80.001)
 })
 
 test('choice controls fit measured labels at larger font sizes and reflow when the actual space runs out', () => {
@@ -153,7 +223,7 @@ for (const failed of [false, true]) test(failed
   ? 'home blocks a new workout after cleanup persistence fails and allows a safe retry'
   : 'home waits for an unmounted workout checkpoint before offering a new workout', async () => {
   const hooks = runtime()
-  let focus, release, stored = null, reads = 0
+  let focus, release, releaseRefresh, stored = null, reads = 0
   const cleanup = new Promise(resolve => { release = resolve })
   let writeFailed = failed
   const alerts = [], navigations = []
@@ -182,7 +252,10 @@ for (const failed of [false, true]) test(failed
     '../core/math': { formatDuration: () => '01:00' },
     '../core/workout-summary': {},
     '../services/building-storage': {
-      listBuildings: async () => [],
+      listBuildings: async () => {
+        if (reads > 0) await new Promise(resolve => { releaseRefresh = resolve })
+        return []
+      },
       loadFusionCheckpoint: async () => { reads++; return stored },
     },
     '../services/workout-storage': { listWorkouts: async () => [], loadActiveCheckpoint: async () => null },
@@ -221,6 +294,16 @@ for (const failed of [false, true]) test(failed
   assert.deepEqual(navigations, [])
   alerts[0][2].find(action => action.text === '继续上次').onPress()
   assert.deepEqual(navigations, [['ClimbWorkout', { resume: true }]])
+  const scroller = find(screen, node => node.props.refreshControl)
+  scroller.props.refreshControl.props.onRefresh()
+  await new Promise(resolve => setImmediate(resolve))
+  const refreshing = render()
+  assert.equal(find(refreshing, node => node.type === 'DataRefreshRegion').props.busy, true)
+  assert.equal(start(refreshing).props.disabled, false, 'refreshing week statistics must keep the existing training controls available')
+  assert.ok(find(refreshing, node => node.props.children?.includes('有一次训练没有结束')))
+  releaseRefresh()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(find(render(), node => node.type === 'DataRefreshRegion').props.busy, false)
 })
 
 function find(tree, predicate) {
@@ -256,6 +339,7 @@ function holdHarness({ immediate = false, holdMs = 1200 } = {}) {
       Stop: 'Stop',
     },
     '../core/floors': {},
+    './digit-run': { DigitRun: 'DigitRun' },
     'react-native-reanimated': {
       default: { View: 'Animated.View', Text: 'Animated.Text' }, Easing: { linear: value => value },
       useSharedValue: initial => { let value = initial; return { get: () => value, set: next => { value = next } } },
@@ -557,8 +641,8 @@ async function shareStudioHarness() {
     'expo-media-library/legacy': { requestPermissionsAsync: () => permission, saveToLibraryAsync: async () => { saves++ } },
     '../components/disclosure': { Disclosure: 'Disclosure' }, '../components/Header': { Header: 'Header' },
     '../components/brand-mark': { BrandMark: 'BrandMark' }, '../components/ui': { Button: 'Button' },
-    '../core/segmented-calories': {}, '../core/math': {}, '../core/fusion-workout': { workoutCalories: () => 0 },
-    '../core/share-payload': { buildSharePayload: () => ({ redacted: [] }), isShareableResult: value => value === 'success' },
+    '../core/segmented-calories': {}, '../core/math': { formatDuration: () => '00:00' }, '../core/fusion-workout': { workoutCalories: () => 0 },
+    '../core/share-payload': { formatShareDate: () => '2026-12-03', buildSharePayload: () => ({ redacted: [] }), isShareableResult: value => value === 'success' },
     '../core/workout-summary': { calculateWorkoutSummary: () => ({}) },
     '../core/training-progress': { deriveTrainingProgress: () => ({}) },
     '../services/workout-storage': { getWorkout: async () => workout, listWorkouts: async () => [], saveWorkout: async () => {} },
@@ -580,6 +664,37 @@ async function shareStudioHarness() {
   return { render, SharePoster, alerts, resolvePermission, switchMode: () => { mode = 'dark' },
     get captures() { return captures }, get saves() { return saves } }
 }
+
+test('both captured poster views contain the original wordmark and the branded floor reading', async () => {
+  const weekly = await weeklyHarness()
+  const single = await shareStudioHarness()
+  const weeklyView = find(weekly.render(), node => node.type === weekly.WeeklyPoster)
+  const singleView = find(single.render(), node => node.type === single.SharePoster)
+  const posters = [
+    [weekly.WeeklyPoster(weeklyView.props), weekly.week.floors],
+    [single.SharePoster({ ...singleView.props, summary: { ...singleView.props.summary, totalFloors: 24 } }), 24],
+  ]
+  for (const [poster, floors] of posters) {
+    assert.ok(find(poster, node => node.type === 'BrandWordmark'))
+    const reading = find(poster, node => node.type === 'Text' && node.props.children[0] === floors)
+    assert.equal(reading.props.style.fontFamily, themeTokens.WORKOUT_NUMBER_FONT)
+    assert.equal(reading.props.allowFontScaling, false)
+    assert.ok(find(poster, node => node.type === 'Text' && node.props.children[0] === '层' && !node.props.style.fontFamily))
+  }
+})
+
+test('mixed measurements retain units, clock punctuation and status text when only digits change face', () => {
+  const { MetricText } = load('src/components/metric-text.tsx', {
+    react: runtime().react, 'react-native': native, '../theme': themeTokens,
+  })
+  const original = '-5 层 · 1,024.5 米 · 100:01 · 99% · 待确认'
+  const result = MetricText({ children: original, allowFontScaling: false })
+  const runs = result.props.children.flat(Infinity)
+  assert.equal(runs.map(run => typeof run === 'string' ? run : run.props.children[0]).join(''), original)
+  const readings = runs.filter(run => typeof run !== 'string')
+  assert.deepEqual(readings.map(run => run.props.children[0]), ['-5', '1,024.5', '100:01', '99%'])
+  assert.ok(readings.every(run => run.props.style.fontFamily === themeTokens.WORKOUT_NUMBER_FONT && run.props.allowFontScaling === false))
+})
 
 test('editorial export waits for both images and retries failed assets on a fresh preview', async () => {
   const h = await shareStudioHarness()

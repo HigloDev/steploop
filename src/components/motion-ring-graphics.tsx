@@ -2,8 +2,10 @@
 // 直接提炼自应用 Logo（对角钴蓝底、冰蓝→青色开口圆头运动环、半透明三级圆角磨砂阶梯、克制端头光晕）。
 // 全部由 src/theme.ts 语义 Token 驱动；所有装饰层不拦截触摸、不进入读屏顺序；进度环仅绑定真实业务数据。
 
-import React, { memo, useId } from 'react'
+import React, { memo, useEffect, useId } from 'react'
 import { StyleSheet, View, type ViewStyle } from 'react-native'
+import Animated, { cancelAnimation, Easing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
 import Svg, {
   Circle,
   ClipPath,
@@ -16,6 +18,25 @@ import Svg, {
   Stop,
 } from 'react-native-svg'
 import { isMotionRing, useTheme, type Theme } from '../theme'
+
+const AnimatedPath = Animated.createAnimatedComponent(Path)
+
+function HomeBrandArc({ path, radius, paint }: { path: string; radius: number; paint: string }) {
+  const theme = useTheme()
+  const reduced = useReduceMotion()
+  const length = radius * 336 * Math.PI / 180
+  const progress = useSharedValue(reduced ? 1 : 0)
+  useEffect(() => {
+    progress.set(reduced ? 1 : withTiming(1, { duration: 470, easing: Easing.bezier(...theme.motion.easing.enter) }))
+    return () => cancelAnimation(progress)
+  }, [progress, reduced, theme.motion.easing.enter])
+  const animatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: (1 - progress.get()) * length * 0.28,
+    strokeOpacity: 0.76 * (0.46 + 0.54 * progress.get()),
+  }))
+  return <AnimatedPath d={path} fill="none" stroke={paint} strokeWidth={10.5} strokeLinecap="round"
+    strokeDasharray={[length, length]} animatedProps={animatedProps} />
+}
 
 function polar(cx: number, cy: number, r: number, angleDeg: number) {
   const rad = ((angleDeg - 90) * Math.PI) / 180
@@ -230,14 +251,14 @@ export const MotionHeroSurfaceArt = memo(function MotionHeroSurfaceArt({
         </G>
 
         {/* 开口圆头冰蓝→亮青运动环 */}
-        <Path
+        {variant === 'home' ? <HomeBrandArc path={describeArc(cx, cy, r, 14, 336)} radius={r} paint={`url(#${ringId})`} /> : <Path
           d={describeArc(cx, cy, r, 14, 336)}
           fill="none"
           stroke={`url(#${ringId})`}
           strokeWidth={variant === 'coach' ? 9.5 : 10.5}
           strokeLinecap="round"
-          strokeOpacity={variant === 'summary' ? 0.50 : variant === 'coach' ? 0.58 : 0.76}
-        />
+          strokeOpacity={variant === 'summary' ? 0.50 : 0.58}
+        />}
 
       </Svg>
       </View> : null}

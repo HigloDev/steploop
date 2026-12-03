@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react'
 import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
-import { useReducedMotion } from 'react-native-reanimated'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { getPrimaryActionPaint, isMotionRing, typography, useTheme } from '../theme'
 import { GlassBackdrop } from './glass-material'
@@ -24,7 +24,7 @@ export function CompletionCelebration({
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const { width, height, fontScale } = useWindowDimensions()
-  const reduced = useReducedMotion()
+  const reduced = useReduceMotion()
   const action = getPrimaryActionPaint(theme)
   const artSize = Math.min(220, width - 96, Math.max(128, height * 0.29))
   const previewHeadline = (width - 56) / fontScale < 10 * typography.title.fontSize

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, StyleSheet, View } from 'react-native'
 import { useIsFocused } from '@react-navigation/native'
 import { Image } from 'expo-image'
-import { useReducedMotion } from 'react-native-reanimated'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
 import { AchievementBuilding } from './achievement-building'
 import {
   getGlacierCompletionAssets,
@@ -22,7 +22,7 @@ export function GlacierCompletionArt({ floors, fresh = false, size = 240, sound 
 }) {
   const theme = useTheme()
   const focused = useIsFocused()
-  const reduced = useReducedMotion()
+  const reduced = useReduceMotion()
   const { motion, still } = getGlacierCompletionAssets(floors, theme.isDark)
   const initialMotion = useRef(motion)
   const [completed, setCompleted] = useState(!fresh || reduced)

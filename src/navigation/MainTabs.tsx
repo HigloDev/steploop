@@ -1,13 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Easing, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { BottomTabBarHeightCallbackContext, BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { TabActions } from '@react-navigation/native'
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { MainTabParamList } from './types'
-import { getDockSelectionPaint, typography, useTheme } from '../theme'
+import { getDockSelectionPaint, motion, typography, useTheme } from '../theme'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
 import { GLASS_DOCK_CONTENT_HEIGHT, GLASS_DOCK_H_MARGIN, GLASS_DOCK_MARGIN } from '../components/glass-material'
 import { UIIcon } from '../components/ui-icon'
 import { triggerHaptic } from '../services/preferences'
@@ -33,6 +34,7 @@ const TAB_LABEL: Record<TabRouteName, string> = { Train: '训练', Coach: '教�
 const GLASS_TAB_RADIUS = 14
 const GLASS_TAB_PADDING = 4
 const GLASS_TAB_GAP = 5
+const TAB_TRANSITION = { animation: 'timing', config: { duration: motion.base, easing: Easing.out(Easing.cubic) } } as const
 
 /** 大字号时 Dock 同步增高，保证标签在 130% 字号下不裁切。 */
 function glacierDockHeight(fontScale: number): number {
@@ -116,7 +118,7 @@ function GlacierDockBar(props: BottomTabBarProps) {
   const dockHeight = glacierDockHeight(fontScale)
   const reportHeight = useContext(BottomTabBarHeightCallbackContext)
   const dockSlot = dockHeight + insets.bottom + GLASS_DOCK_MARGIN
-  const reduced = useReducedMotion()
+  const reduced = useReduceMotion()
   const horizontalInset = Math.max(GLASS_DOCK_H_MARGIN, insets.left, insets.right)
   const tabWidth = (width - 2 * (horizontalInset + GLASS_TAB_PADDING) - GLASS_TAB_GAP * (routes.length - 1)) / routes.length
   const activeX = index * (tabWidth + GLASS_TAB_GAP)
@@ -124,7 +126,7 @@ function GlacierDockBar(props: BottomTabBarProps) {
   const activeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: position.get() }] }))
 
   useEffect(() => {
-    position.set(reduced ? activeX : withTiming(activeX, { duration: 225, easing: Easing.out(Easing.cubic) }))
+    position.set(reduced ? activeX : withSpring(activeX, motion.touchSpring))
   }, [activeX, position, reduced])
 
   return (
@@ -209,6 +211,7 @@ function renderMainTabBar(props: BottomTabBarProps) {
 
 export default function MainTabs() {
   const { fontScale } = useWindowDimensions()
+  const reduced = useReduceMotion()
   const [readyRoutes, setReadyRoutes] = useState<Partial<Record<TabRouteName, boolean>>>({})
   const markReady = useCallback((name: TabRouteName) => {
     setReadyRoutes(prev => (prev[name] ? prev : { ...prev, [name]: true }))
@@ -223,7 +226,8 @@ export default function MainTabs() {
           screenListeners={{ tabPress: () => { void triggerHaptic('selection') } }}
           screenOptions={({ route }) => ({
             headerShown: false,
-            animation: 'none',
+            animation: reduced ? 'none' : 'fade',
+            transitionSpec: reduced ? undefined : TAB_TRANSITION,
             tabBarAccessibilityLabel: TAB_LABEL[route.name],
             tabBarStyle: {
               height: glacierDockHeight(fontScale),

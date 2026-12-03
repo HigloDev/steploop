@@ -8,6 +8,8 @@ import * as Sharing from 'expo-sharing'
 import { UIIcon } from '../components/ui-icon'
 import { Header } from '../components/Header'
 import { BrandMark } from '../components/brand-mark'
+import { BrandWordmark } from '../components/brand-wordmark'
+import { MetricText } from '../components/metric-text'
 import { Button } from '../components/ui'
 import { NativeChoice } from '../components/native-choice'
 import { AchievementBuilding } from '../components/achievement-building'
@@ -43,7 +45,7 @@ export const WeeklyPoster = React.forwardRef<View, { week: WeeklyAchievement; wi
           ) : (
             <BrandMark size={25 * u} color={P.orange} onLoad={onReady} onError={onError} />
           )}
-          <Text allowFontScaling={false} style={{ ...text, fontSize: 23 * u, fontWeight: '900' }}>循阶</Text></View>
+          <BrandWordmark color={P.ink} size={23 * u} /></View>
         <Text allowFontScaling={false} style={{ ...text, fontSize: 9 * u, color: P.muted, fontWeight: '700', letterSpacing: 1.5 * u }}>WEEKLY / UP</Text>
       </View>
       <View><Text allowFontScaling={false} style={{ ...text, fontSize: 25 * u, fontWeight: '900', lineHeight: 32 * u }}>{template === 'weekly' ? '这周也在向上。' : '把每一步，变成高度。'}</Text>
@@ -52,7 +54,7 @@ export const WeeklyPoster = React.forwardRef<View, { week: WeeklyAchievement; wi
         <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'baseline' }}><Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit
           style={{ ...typography.digits, color: P.orange, fontSize: 82 * u, lineHeight: 86 * u, flexShrink: 1, includeFontPadding: false }}>{week.floors}</Text>
           <Text allowFontScaling={false} style={{ ...text, fontSize: 22 * u, color: P.orange, fontWeight: '900', marginLeft: 4 * u }}>层</Text></View>
-          <Text allowFontScaling={false} style={{ ...text, fontWeight: '800', fontSize: 14 * u, marginTop: 4 * u }}>累计向上 {Math.round(week.ascentM)} 米</Text>
+          <MetricText allowFontScaling={false} style={{ ...text, fontWeight: '800', fontSize: 14 * u, marginTop: 4 * u }}>{`累计向上 ${Math.round(week.ascentM)} 米`}</MetricText>
         </View>
         <AchievementBuilding floors={week.floors} width={100 * u} colors={{ ink: P.ink, card: P.background, line: P.line, brand: P.orange, brandSoft: P.tint }} />
       </View>
@@ -67,7 +69,7 @@ export const WeeklyPoster = React.forwardRef<View, { week: WeeklyAchievement; wi
       </View>}
       <View style={{ borderTopWidth: 1, borderTopColor: P.line, paddingTop: 10 * u }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          {[`${week.workouts} 次训练`, `${week.steps} 步`, `约 ${Math.round(week.calories)} 千卡`].map(value => <Text key={value} allowFontScaling={false} style={{ ...text, fontSize: 11 * u, fontWeight: '700' }}>{value}</Text>)}
+          {[`${week.workouts} 次训练`, `${week.steps} 步`, `约 ${Math.round(week.calories)} 千卡`].map(value => <MetricText key={value} allowFontScaling={false} style={{ ...text, fontSize: 11 * u, fontWeight: '700' }}>{value}</MetricText>)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 * u }}>
           <Text allowFontScaling={false} style={{ ...text, fontSize: 10 * u, color: P.muted }}>一步一步，向上生活。</Text>

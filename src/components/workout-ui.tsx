@@ -11,6 +11,7 @@ import Animated, {
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated'
 import Svg, { Circle, Defs, Line, LinearGradient, RadialGradient, Stop } from 'react-native-svg'
@@ -19,31 +20,43 @@ import { triggerHaptic } from '../services/preferences'
 
 import { getWorkoutPalette, isMotionRing, sport, typography, useTheme, useWorkoutPalette, WorkoutPalette } from '../theme'
 import { useReduceMotion } from './ui'
+import { describeReading, DigitRun } from './digit-run'
 
-/** The value stays still as the ruler scrolls. Its accessible label updates only with the real floor. */
-export const FloorReadout = memo(function FloorReadout({ value, unit, size }: { value: number; unit: string; size: number }) {
-  const { styles } = useWorkoutStyles()
+/** Only a real, adjacent floor change gets feedback. The spoken value is always the actual floor. */
+export const FloorReadout = memo(function FloorReadout({ value, unit, size, tracking }: { value: number; unit: string; size: number; tracking: boolean }) {
+  const { palette: P, styles } = useWorkoutStyles()
   const { fontScale } = useWindowDimensions()
+  const { motion } = useTheme()
+  const reduced = useReduceMotion()
+  const pulse = useSharedValue(0)
+  const previous = useRef(value)
+  useEffect(() => {
+    const climbed = getFloorTransitionCount(previous.current, value)
+    previous.current = value
+    if (!tracking || reduced) {
+      pulse.set(0)
+    } else if (climbed === 1) {
+      pulse.set(1)
+      pulse.set(withSpring(0, motion.touchSpring))
+    }
+  }, [motion.touchSpring, pulse, reduced, tracking, value])
   // Barlow's numeric ink sits below the center of its line box.
   const opticalLift = Math.round(size * fontScale * 0.05)
+  const feedback = useAnimatedStyle(() => ({
+    transform: [{ translateY: -opticalLift + 3 * pulse.get() }, { scale: 1 - 0.035 * pulse.get() }],
+  }))
   return (
-    <View
-      style={[styles.readout, { transform: [{ translateY: -opticalLift }] }]}
+    <Animated.View
+      style={[styles.readout, feedback]}
       accessible
       accessibilityRole="text"
       accessibilityLabel={`${value} ${unit}`}
       accessibilityLiveRegion="polite"
       testID="workout-floor-readout"
     >
-      <Text
-        style={[styles.floorValue, { fontSize: size, lineHeight: Math.ceil(size * 1.05) }]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-      >
-        {value}
-      </Text>
-      <Text style={styles.floorUnit}>{unit}</Text>
-    </View>
+      <DigitRun value={String(value)} color={P.brandInk} fontSize={size} lineHeight={Math.ceil(size * 1.05)}
+        align="flex-start" minWidthEm={1.1} unit={unit} unitStyle={styles.floorUnit} unitGap={sport.space.sm} />
+    </Animated.View>
   )
 })
 
@@ -75,7 +88,7 @@ export const FloorRuler = memo(function FloorRuler({
   const rulerWidth = compact ? 82 : 96
   const offset = useSharedValue(index)
   const previous = useRef(index)
-  const { base, easing: { move } } = motion
+  const { touchSpring } = motion
 
   useEffect(() => {
     const delta = index - previous.current
@@ -84,10 +97,13 @@ export const FloorRuler = memo(function FloorRuler({
       offset.set(index)
       return
     }
-    if (delta !== 0) offset.set(withTiming(index, { duration: base, easing: Easing.bezier(...move) }))
-  }, [base, index, move, offset, reduced])
+    if (delta !== 0) offset.set(withSpring(index, { ...touchSpring, overshootClamping: true }))
+  }, [index, offset, reduced, touchSpring])
 
   const scroll = useAnimatedStyle(() => ({ transform: [{ translateY: (offset.get() - index) * tickSpacing }] }))
+  const guideFeedback = useAnimatedStyle(() => ({
+    transform: [{ scaleY: reduced ? 1 : 1 - 0.35 * Math.min(1, Math.abs(offset.get() - index)) }],
+  }))
   const first = Math.max(0, index - 5)
   const last = Math.min(Math.max(end, index), index + 5)
   const ticks = Array.from({ length: last - first + 1 }, (_, step) => first + step)
@@ -136,32 +152,34 @@ export const FloorRuler = memo(function FloorRuler({
           )
         })}
       </Animated.View>
-      <Svg width={rulerWidth} height={18} style={[rulerStyles.guide, { top: center - 9 }]}>
-        {motionRing ? (
-          <Defs>
-            <LinearGradient id={guideId} x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0%" stopColor={ringStart} />
-              <Stop offset="100%" stopColor={ringEnd} />
-            </LinearGradient>
-            <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor={theme.brandVisual.ringGlow} stopOpacity={theme.isDark ? 0.65 : 0.35} />
-              <Stop offset="100%" stopColor={theme.brandVisual.ringGlow} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-        ) : null}
-        {motionRing && !reduced && !estimated ? <Circle cx={6} cy={9} r={6} fill={`url(#${glowId})`} /> : null}
-        <Line
-          x1={6}
-          x2={rulerWidth - 5}
-          y1={9}
-          y2={9}
-          stroke={motionRing && !estimated ? `url(#${guideId})` : activeColor}
-          strokeWidth={motionRing ? 3 : 2.5}
-          strokeLinecap="round"
-          strokeDasharray={estimated ? '4 3' : undefined}
-        />
-        <Circle cx={6} cy={9} r={motionRing ? 4.2 : 3.75} fill={P.surface} stroke={motionRing && !estimated ? ringEnd : activeColor} strokeWidth={2.2} />
-      </Svg>
+      <Animated.View style={[rulerStyles.guide, { top: center - 9 }, guideFeedback]}>
+        <Svg width={rulerWidth} height={18}>
+          {motionRing ? (
+            <Defs>
+              <LinearGradient id={guideId} x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0%" stopColor={ringStart} />
+                <Stop offset="100%" stopColor={ringEnd} />
+              </LinearGradient>
+              <RadialGradient id={glowId} cx="50%" cy="50%" r="50%">
+                <Stop offset="0%" stopColor={theme.brandVisual.ringGlow} stopOpacity={theme.isDark ? 0.65 : 0.35} />
+                <Stop offset="100%" stopColor={theme.brandVisual.ringGlow} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+          ) : null}
+          {motionRing && !reduced && !estimated ? <Circle cx={6} cy={9} r={6} fill={`url(#${glowId})`} /> : null}
+          <Line
+            x1={6}
+            x2={rulerWidth - 5}
+            y1={9}
+            y2={9}
+            stroke={motionRing && !estimated ? `url(#${guideId})` : activeColor}
+            strokeWidth={motionRing ? 3 : 2.5}
+            strokeLinecap="round"
+            strokeDasharray={estimated ? '4 3' : undefined}
+          />
+          <Circle cx={6} cy={9} r={motionRing ? 4.2 : 3.75} fill={P.surface} stroke={motionRing && !estimated ? ringEnd : activeColor} strokeWidth={2.2} />
+        </Svg>
+      </Animated.View>
     </View>
   )
 })
@@ -414,12 +432,14 @@ export const HoldToConfirm = memo(function HoldToConfirm({
 export const MiniStat = memo(function MiniStat({
   label,
   value,
+  unit,
   accent,
   compact = false,
   divider = false,
 }: {
   label: string
   value: string
+  unit?: string
   accent?: boolean
   compact?: boolean
   divider?: boolean
@@ -429,15 +449,10 @@ export const MiniStat = memo(function MiniStat({
     <View
       style={[styles.mini, divider && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: P.line }]}
       accessible
-      accessibilityLabel={`${label} ${value}`}
+      accessibilityLabel={`${label} ${describeReading(value)}${unit ? ' ' + unit : ''}`}
     >
-      <Text
-        style={[styles.miniValue, compact && { fontSize: 22, lineHeight: 28 }, accent && { color: P.brandInk }]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-      >
-        {value}
-      </Text>
+      <DigitRun value={value} color={accent ? P.brandInk : P.ink} fontSize={compact ? 22 : 25} lineHeight={compact ? 28 : 32}
+        unit={unit} unitStyle={styles.miniUnit} unitGap={sport.space.xs} />
       <Text style={[styles.miniLabel, compact && { fontSize: 12 }]}>{label}</Text>
     </View>
   )
@@ -458,8 +473,7 @@ function useWorkoutStyles() {
 
 const makeStyles = (P: WorkoutPalette) =>
   StyleSheet.create({
-    readout: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: sport.space.sm },
-    floorValue: { ...typography.digits, color: P.brandInk, flexShrink: 1 },
+    readout: { flex: 1, minWidth: 0 },
     floorUnit: { ...typography.navigation, color: P.inkSoft, flexShrink: 0 },
     statusBar: {
       flexDirection: 'row',
@@ -486,6 +500,6 @@ const makeStyles = (P: WorkoutPalette) =>
     holdFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: P.surfaceHigh },
     holdText: { ...typography.control, color: P.inkSoft },
     mini: { flex: 1, alignItems: 'center' },
-    miniValue: { ...typography.digits, color: P.ink, fontSize: 25, lineHeight: 32, includeFontPadding: false },
+    miniUnit: { ...typography.caption, color: P.muted },
     miniLabel: { ...typography.caption, color: P.muted, marginTop: 4, includeFontPadding: false },
   })

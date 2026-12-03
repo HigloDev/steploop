@@ -20,6 +20,8 @@ import { captureRef } from 'react-native-view-shot'
 import { Disclosure } from '../components/disclosure'
 import { Header } from '../components/Header'
 import { BrandMark } from '../components/brand-mark'
+import { BrandWordmark } from '../components/brand-wordmark'
+import { MetricText } from '../components/metric-text'
 import { Button } from '../components/ui'
 import { formatCalories } from '../core/segmented-calories'
 import { formatDuration } from '../core/math'
@@ -131,7 +133,7 @@ export const SharePoster = React.forwardRef<View, PosterProps>(
           ) : (
             <BrandMark size={(compact ? 28 : 32) * unit} color={P.orange} onLoad={() => onImageStatus?.('mark', true)} onError={() => onImageStatus?.('mark', false)} />
           )}
-          <Text allowFontScaling={false} style={{ ...textBase, fontSize: (compact ? 23 : 28) * unit, fontWeight: '900', includeFontPadding: false }}>循阶</Text>
+          <BrandWordmark color={P.ink} size={(compact ? 23 : 28) * unit} />
         </View>
         <Text allowFontScaling={false} numberOfLines={2} style={{ ...textBase, fontSize: (compact ? 22 : 28) * unit, fontWeight: '900', textAlign: 'center', lineHeight: (compact ? 27 : 34) * unit, includeFontPadding: false }}>{quote || (streak ? '这周也在向上' : '每一步向上')}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' }}>
@@ -139,11 +141,13 @@ export const SharePoster = React.forwardRef<View, PosterProps>(
           <Text allowFontScaling={false} style={{ color: P.orange, fontSize: (compact ? 25 : 32) * unit, fontWeight: '900', marginLeft: 6 * unit, includeFontPadding: false }}>层</Text>
         </View>
         <View style={{ alignItems: 'center', gap: 3 * unit }}>
-          <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontWeight: '800', fontSize: (compact ? 17 : 21) * unit, includeFontPadding: false }}>实际爬升 <Text style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 22 : 26) * unit }}>{Math.round(ascent)}米</Text></Text>
-          {template === 'report' ? <Text allowFontScaling={false} style={{ ...footerText, fontSize: 12 * unit }}>{summary.totalSteps} 步 · 估算 {formatCalories(calories)} 千卡</Text> : null}
+          <Text allowFontScaling={false} style={{ ...textBase, color: P.muted, fontWeight: '800', fontSize: (compact ? 17 : 21) * unit, includeFontPadding: false }}>
+            实际爬升 <Text style={{ ...themeTypography.digits, color: P.orange, fontSize: (compact ? 22 : 26) * unit }}>{Math.round(ascent)}</Text> 米
+          </Text>
+          {template === 'report' ? <MetricText allowFontScaling={false} style={{ ...footerText, fontSize: 12 * unit }}>{`${summary.totalSteps} 步 · 估算 ${formatCalories(calories)} 千卡`}</MetricText> : null}
         </View>
         <View style={{ alignSelf: 'stretch', borderTopWidth: 1, borderTopColor: P.line, paddingTop: (compact ? 6 : 9) * unit, alignItems: 'center', gap: (compact ? 4 : 7) * unit }}>
-          <Text allowFontScaling={false} style={{ ...footerText, fontWeight: '700' }}>{streak ? `本周训练 ${week?.workouts ?? 0} 次 · 连续 ${week?.consecutiveWeeks ?? 0} 周` : `净爬楼 ${formatDuration(summary.activeDurationMs)} · 完成 ${summary.completeRounds} 轮`}</Text>
+          <MetricText allowFontScaling={false} style={{ ...footerText, fontWeight: '700' }}>{streak ? `本周训练 ${week?.workouts ?? 0} 次 · 连续 ${week?.consecutiveWeeks ?? 0} 周` : `净爬楼 ${formatDuration(summary.activeDurationMs)} · 完成 ${summary.completeRounds} 轮`}</MetricText>
           <Text allowFontScaling={false} style={footerText}>{formatShareDate(workout.startedAt).replace(/-/g, '.')}</Text>
         </View>
       </View>
@@ -591,7 +595,7 @@ const makeStyles = (theme: Theme) =>
     sizeRow: { flexDirection: 'row', gap: 12 },
     sizeOption: { flex: 1, minHeight: 88, alignItems: 'center', justifyContent: 'center', padding: 12, borderRadius: 14, borderWidth: 1, borderColor: theme.line, backgroundColor: theme.card },
     sizeOptionActive: { borderColor: theme.brandText, backgroundColor: theme.brandSoft },
-    sizeValue: { color: theme.ink, fontSize: 24, lineHeight: 32, fontWeight: '600', fontVariant: ['tabular-nums'] },
+    sizeValue: { ...themeTypography.digits, color: theme.ink, fontSize: 24, lineHeight: 32 },
     sizeValueActive: { color: theme.brandText },
     sizeHint: { marginTop: 4, color: theme.mutedStrong, fontSize: 12, lineHeight: 18, textAlign: 'center' },
     copyNote: { color: theme.mutedStrong, fontSize: 14, lineHeight: 21, marginBottom: 16 },

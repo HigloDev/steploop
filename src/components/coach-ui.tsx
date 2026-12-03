@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, KeyboardAvoidingView, ScrollView, Text, TextProps, View } from 'react-native'
+import { ActivityIndicator, KeyboardAvoidingView, ScrollView, type ScrollViewProps, Text, TextProps, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Polyline, Stop, Text as SvgText } from 'react-native-svg'
 import { Header } from './Header'
@@ -57,12 +57,14 @@ export function CoachPage({
   children,
   hero,
   scrollRef,
+  refreshControl,
 }: {
   title: string
   back?: boolean
   children: React.ReactNode
   hero?: React.ReactNode
   scrollRef?: React.Ref<ScrollView>
+  refreshControl?: ScrollViewProps['refreshControl']
 }) {
   const t = useTheme()
   const insets = useSafeAreaInsets()
@@ -73,6 +75,7 @@ export function CoachPage({
       <Header title={title} back={back} large={!back} />
       <ScrollView
         ref={scrollRef}
+        refreshControl={refreshControl}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"

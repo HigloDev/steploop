@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react'
 import { Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native'
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
-import { sport } from '../theme'
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
+import { motion, sport } from '../theme'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
 
 const OUTER_LAYOUT_KEYS = new Set([
   'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf',
@@ -42,7 +43,7 @@ export function MotionPressable({
   contentStyle?: StyleProp<ViewStyle>
   pressedOpacity?: number
 }) {
-  const reduced = useReducedMotion()
+  const reduced = useReduceMotion()
   const scale = useSharedValue(1)
   const opacity = useSharedValue(1)
   useEffect(() => {
@@ -73,13 +74,13 @@ export function MotionPressable({
       }}
       onPressIn={event => {
         if (props.disabled) return
-        scale.set(reduced ? 1 : withTiming(0.97, { duration: 90, easing: Easing.out(Easing.cubic) }))
-        opacity.set(reduced ? pressedOpacity : withTiming(pressedOpacity, { duration: 90, easing: Easing.out(Easing.cubic) }))
+        scale.set(reduced ? 1 : withTiming(0.973, { duration: motion.press, easing: Easing.out(Easing.cubic) }))
+        opacity.set(reduced ? pressedOpacity : withTiming(pressedOpacity, { duration: motion.press }))
         onPressIn?.(event)
       }}
       onPressOut={event => {
-        scale.set(reduced || props.disabled ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
-        opacity.set(reduced || props.disabled ? 1 : withTiming(1, { duration: 175, easing: Easing.out(Easing.cubic) }))
+        scale.set(reduced || props.disabled ? 1 : withSpring(1, motion.touchSpring))
+        opacity.set(reduced || props.disabled ? 1 : withTiming(1, { duration: motion.base, easing: Easing.out(Easing.cubic) }))
         onPressOut?.(event)
       }}
     >

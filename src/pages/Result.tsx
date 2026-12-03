@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { UIIcon, resolveUIIconName } from '../components/ui-icon'
 import { Disclosure } from '../components/disclosure'
 import { Header } from '../components/Header'
+import { MetricText } from '../components/metric-text'
 import { Button, Field, Metric, Pill } from '../components/ui'
 import { isMotionRing, typography, useTheme, useThemeStyles, Theme } from '../theme'
 import { GlassBackdrop, getGlassSurfaceStyle } from '../components/glass-material'
@@ -396,7 +397,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
             <Text selectable numberOfLines={1} adjustsFontSizeToFit style={[styles.achievementValue, isMotionRing(theme) && { color: theme.heroAccent }]}>{sessionFloorCount(session)}</Text>
             <Text style={[styles.achievementUnit, isMotionRing(theme) && { color: theme.heroInk }]}>层</Text>
           </View>
-          <Text selectable style={[styles.achievementDuration, isMotionRing(theme) && { color: theme.heroInk }]}>用时 {formatDuration(session.durationMs ?? 0)}</Text>
+          <MetricText selectable style={[styles.achievementDuration, isMotionRing(theme) && { color: theme.heroInk }]}>{`用时 ${formatDuration(session.durationMs ?? 0)}`}</MetricText>
         </View>
         <View style={[getGlassSurfaceStyle(theme, 'card'), { borderRadius: 20, paddingHorizontal: 16 }]}>
         <Disclosure icon="chart" marginTop={0} title="详细成绩" initiallyOpen compact>
@@ -407,7 +408,7 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
             ['lightning-bolt', '最快单层', session.bestFloorSplitMs ? `${Number((session.bestFloorSplitMs / 1000).toFixed(1))} 秒` : '—'],
           ].map(([icon, label, value]) => <View key={label} style={styles.detailRow}>
             <UIIcon name={resolveUIIconName(icon)} size={22} color={theme.brandText} />
-            <Text style={[styles.detailLabel, { flex: 1 }]}>{label}</Text><Text style={styles.detailValue}>{value}</Text>
+            <Text style={[styles.detailLabel, { flex: 1 }]}>{label}</Text><MetricText style={styles.detailValue}>{value}</MetricText>
           </View>)}
         </Disclosure></View>
         <Disclosure icon="stairs" marginTop={0} title="修正最终楼层" summary={correctionCount || manualCount ? '已人工修正' : undefined}>
@@ -451,17 +452,16 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
             <Text style={styles.splitTitle}>单层用时</Text>
             {floorSplits.map((split, index) => (
               <View key={`${split.floor}-${index}`} style={styles.splitRow}>
-                <Text style={styles.splitFloor}>{split.floor}层</Text>
+                <MetricText style={styles.splitFloor}>{`${split.floor}层`}</MetricText>
                 <Text style={styles.splitTime}>{split.time}</Text>
-                <Text
+                <MetricText
                   style={[
                     styles.splitDuration,
                     split.fastest && styles.splitFastest,
                   ]}
                 >
-                  {split.split}
-                  {split.fastest ? ' 最快' : ''}
-                </Text>
+                  {split.split + (split.fastest ? ' 最快' : '')}
+                </MetricText>
               </View>
             ))}
           </View>
@@ -474,27 +474,25 @@ export default function ResultScreen({ navigation, route }: RootStackScreen<'Res
         <View style={styles.detailCard}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>起止楼层</Text>
-            <Text style={styles.detailValue}>
-              {session.startFloor}层 → {session.finalFloor}层
-            </Text>
+            <MetricText style={styles.detailValue}>{`${session.startFloor}层 → ${session.finalFloor}层`}</MetricText>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>置信度</Text>
-            <Text style={styles.detailValue}>{Math.round(session.confidence * 100)}%</Text>
+            <MetricText style={styles.detailValue}>{`${Math.round(session.confidence * 100)}%`}</MetricText>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>中断次数</Text>
-            <Text style={styles.detailValue}>{session.interruptions.length}</Text>
+            <MetricText style={styles.detailValue}>{String(session.interruptions.length)}</MetricText>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>人工修正</Text>
-            <Text style={styles.detailValue}>
+            <MetricText style={styles.detailValue}>
               {correctionCount > 0
                 ? `${correctionCount} 次`
                 : manualCount > 0
                   ? '已人工确认'
                   : '无'}
-            </Text>
+            </MetricText>
           </View>
         </View>
 
@@ -587,7 +585,7 @@ const makeStyles = (theme: Theme) =>
       lineHeight: 24,
     },
     detailValue: {
-      ...typography.digits,
+      ...typography.label,
       color: theme.ink,
       fontSize: 18,
       lineHeight: 24,
@@ -641,12 +639,12 @@ const makeStyles = (theme: Theme) =>
       minWidth: 56,
     },
     splitTime: {
+      ...typography.digits,
       flex: 1,
       color: theme.muted,
       fontSize: theme.fontSubtitle,
       lineHeight: 21,
       minWidth: 72,
-      fontVariant: ['tabular-nums'],
     },
     splitDuration: {
       color: theme.ink,
@@ -663,6 +661,6 @@ const makeStyles = (theme: Theme) =>
     achievementLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 },
     achievementValue: { ...typography.digits, color: theme.onBrand, fontSize: 110, lineHeight: 118, includeFontPadding: false, flexShrink: 1, minWidth: 0 },
     achievementUnit: { color: theme.onBrand, fontSize: 28, lineHeight: 36, fontWeight: '800',},
-    achievementDuration: { ...typography.digits, color: theme.onBrand, fontSize: 22, lineHeight: 30 },
+    achievementDuration: { ...typography.label, color: theme.onBrand, fontSize: 22, lineHeight: 30 },
     footer: { backgroundColor: theme.paper, borderTopWidth: 0, borderTopColor: theme.line, paddingHorizontal: theme.pagePaddingH, paddingTop: 8 },
   })

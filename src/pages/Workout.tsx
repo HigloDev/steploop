@@ -3,12 +3,13 @@
 // 结束与放弃采用底部并排双长按防误触设计（支持读屏双击确认），节省纵向可视高度。
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { usePreventRemove } from '@react-navigation/native'
 import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { UIIcon } from '../components/ui-icon'
+import { MotionPressable } from '../components/motion-pressable'
 
 import { FloorReadout, FloorRuler, HoldToConfirm, MiniStat, PhaseStatusBar } from '../components/workout-ui'
 import { Disclosure } from '../components/disclosure'
@@ -154,14 +155,14 @@ export function WorkoutContent({
         <StatusBar style={P.isDark ? 'light' : 'dark'} />
         <View style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {status === 'save_failed' ? (
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="返回，查看成绩保存操作"
               onPress={showLeaveActions}
               style={styles.iconButton}
             >
               <UIIcon name="chevron-left" size={30} color={P.ink} />
-            </Pressable>
+            </MotionPressable>
           ) : null}
           <Text style={{ ...typography.section, color: P.ink, fontWeight: '800' }}>训练结束</Text>
         </View>
@@ -229,7 +230,7 @@ export function WorkoutContent({
                   ))}
                 </View>
               </View>
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 style={styles.primarySmall}
                 onPress={() => void finish()}
@@ -237,22 +238,22 @@ export function WorkoutContent({
                 <Text style={styles.primarySmallText}>
                   {leavingAction === 'discard' ? '保存成绩' : '重试保存'}
                 </Text>
-              </Pressable>
+              </MotionPressable>
               {leavingAction === 'discard' ? (
-                <Pressable accessibilityRole="button" style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]} onPress={() => void discard()}>
+                <MotionPressable accessibilityRole="button" style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]} onPress={() => void discard()}>
                   <Text style={[styles.ghostText, { color: P.danger }]}>重试放弃</Text>
-                </Pressable>
+                </MotionPressable>
               ) : null}
               {session.canSaveLater ? (
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]}
                   onPress={() => setExitTarget({})}
                 >
                   <Text style={styles.ghostText}>稍后再存 · 返回首页</Text>
-                </Pressable>
+                </MotionPressable>
               ) : (
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   style={[styles.ghost, { alignSelf: 'stretch', alignItems: 'center' }]}
                   onPress={() => Alert.alert('放弃未保存数据？', '退出后，尚未写入本机的轮次将丢失。', [
@@ -265,7 +266,7 @@ export function WorkoutContent({
                   ])}
                 >
                   <Text style={[styles.ghostText, { color: P.danger, textAlign: 'center' }]}>放弃未保存数据并返回首页</Text>
-                </Pressable>
+                </MotionPressable>
               )}
               <Text style={[styles.errorText, { marginTop: 8 }]}>重试不会重复计入成绩。</Text>
             </>
@@ -283,12 +284,12 @@ export function WorkoutContent({
           <AlertBadgeSvg color={P.warn} bg={P.surface} size={76} />
           <Text style={styles.errorTitle}>暂时无法开始训练</Text>
           <Text style={styles.errorText}>{session.error}</Text>
-          <Pressable accessibilityRole="button" style={styles.primarySmall} onPress={session.retry}>
+          <MotionPressable accessibilityRole="button" style={styles.primarySmall} onPress={session.retry}>
             <Text style={styles.primarySmallText}>重试</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={styles.ghost} onPress={() => navigation.goBack()}>
+          </MotionPressable>
+          <MotionPressable accessibilityRole="button" style={styles.ghost} onPress={() => navigation.goBack()}>
             <Text style={styles.ghostText}>返回首页</Text>
-          </Pressable>
+          </MotionPressable>
         </View>
       )
     }
@@ -337,7 +338,7 @@ export function WorkoutContent({
   }
 
   const showManualNext = phase === 'calibration_top' || (phase === 'climbing' && snapshot.baro !== 'ok')
-  const readoutSize = calibrating ? (compact ? 76 : 84) : compact ? 104 : 128
+  const readoutSize = compact ? 76 : 82
   const climbingMinutes = (snapshot.ascentMs ?? snapshot.activeMs) / 60000
   const frequency = climbingMinutes > 0 ? snapshot.totalFloors / climbingMinutes : 0
   const ascent = snapshot.ascentM ?? snapshot.totalFloors * 3
@@ -389,7 +390,7 @@ export function WorkoutContent({
         >
           <Text style={styles.eyebrow}>{calibrating ? '记住这段楼梯' : phase === 'climbing' ? '当前楼层' : eyebrow}</Text>
           <View style={styles.heroReadout}>
-            <FloorReadout value={bigValue} unit={unit} size={readoutSize} />
+            <FloorReadout value={bigValue} unit={unit} size={readoutSize} tracking={calibrating || phase === 'climbing'} />
             {descending ? (
               <UIIcon name="elevator-down" size={46} color={P.brandText} />
             ) : (
@@ -431,7 +432,7 @@ export function WorkoutContent({
 
         {calibrating ? (
           <View style={[styles.calArea, { gap: 8 }]}>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={`到了一层，记为 ${nextFloor} 楼`}
               onPress={session.markFloor}
@@ -445,19 +446,19 @@ export function WorkoutContent({
                 到了一层
               </Text>
               <Text style={[styles.bigButtonSub, { fontSize: 13, marginTop: 0 }]}>记为 {nextFloor} 楼</Text>
-            </Pressable>
+            </MotionPressable>
             <View style={styles.calRow}>
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="撤销上一次"
                 disabled={!snapshot.canUndo}
                 onPress={session.undoMark}
-                style={[styles.secondary, !snapshot.canUndo && { opacity: 0.35 }]}
+                style={styles.secondary}
               >
                 <UIIcon name="undo" size={20} color={P.inkSoft} />
                 <Text style={styles.secondaryText}>撤销</Text>
-              </Pressable>
-              <Pressable
+              </MotionPressable>
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="到顶了，结束标定爬楼"
                 onPress={session.markTop}
@@ -465,12 +466,12 @@ export function WorkoutContent({
               >
                 <UIIcon name="flag-checkered" size={20} color={P.brandInk} />
                 <Text style={[styles.secondaryText, { color: P.brandInk }]}>到顶了</Text>
-              </Pressable>
+              </MotionPressable>
             </View>
           </View>
         ) : showManualNext ? (
           <View>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={phase === 'calibration_top' ? '已回到楼下，开始下一轮' : '结束本轮'}
               onPress={session.nextRound}
@@ -480,7 +481,7 @@ export function WorkoutContent({
               <Text style={[styles.nextText, compact && { fontSize: 18 }]} numberOfLines={1} adjustsFontSizeToFit>
                 {phase === 'calibration_top' ? '已到楼下 · 开始下一轮' : '结束本轮'}
               </Text>
-            </Pressable>
+            </MotionPressable>
           </View>
         ) : (
           <View style={styles.phaseHint}>
@@ -571,7 +572,7 @@ export function WorkoutContent({
 
       <View style={[styles.stats, calibrating && { paddingVertical: 6 }]}>
         <MiniStat label="整次用时" value={formatDuration(snapshot.elapsedMs)} compact={compact || calibrating} />
-        <MiniStat label="累计层数" value={`${snapshot.totalFloors} 层`} accent compact={compact || calibrating} divider />
+        <MiniStat label="累计层数" value={String(snapshot.totalFloors)} unit="层" accent compact={compact || calibrating} divider />
       </View>
 
       <View style={styles.exitActions}>
@@ -720,7 +721,7 @@ const makeStyles = (P: WorkoutPalette) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    bigButtonPressed: { backgroundColor: P.brandPressed, transform: [{ scale: 0.985 }] },
+    bigButtonPressed: { backgroundColor: P.brandPressed },
     bigButtonText: { color: P.onBrand, fontSize: 24, fontWeight: '700' },
     bigButtonSub: { color: P.onBrand, fontSize: 14, fontWeight: '700', marginTop: 4, fontVariant: ['tabular-nums'] },
     calRow: { flexDirection: 'row', gap: 12 },

@@ -1,8 +1,12 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { UIIcon, type UIIconName } from './ui-icon'
-import { useTheme } from '../theme'
+import { motion, useTheme } from '../theme'
 import { getGlassSurfaceStyle } from './glass-material'
+import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
+import { useReduceMotion } from '../hooks/use-reduce-motion'
+
+const reveal = FadeIn.duration(motion.base).easing(Easing.out(Easing.cubic))
 
 /** 与玻璃主题一致的展开区；支持非受控与受控模式，只有展开后才挂载详细视图。 */
 export function Disclosure({
@@ -32,6 +36,13 @@ export function Disclosure({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(initiallyOpen)
   const isControlled = controlledOpen !== undefined
   const isOpen = isControlled ? controlledOpen : uncontrolledOpen
+  const reduced = useReduceMotion()
+  const turn = useSharedValue(isOpen ? 180 : 0)
+  useEffect(() => {
+    const angle = isOpen ? 180 : 0
+    turn.set(reduced ? angle : withSpring(angle, motion.surfaceSpring))
+  }, [isOpen, reduced, turn])
+  const chevronStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get()}deg` }] }))
 
   const toggle = () => {
     const next = !isOpen
@@ -81,14 +92,12 @@ export function Disclosure({
             </Text>
           ) : null}
         </View>
-        <UIIcon
-          name={isOpen ? 'chevron-up' : 'chevron-down'}
-          color={theme.mutedStrong}
-          size={18}
-        />
+        <Animated.View style={chevronStyle}>
+          <UIIcon name="chevron-down" accessible={false} color={theme.mutedStrong} size={18} />
+        </Animated.View>
       </Pressable>
       {isOpen ? (
-        <View
+        <Animated.View entering={reduced ? undefined : reveal}
           style={{
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: theme.lineSoft,
@@ -97,7 +106,7 @@ export function Disclosure({
           }}
         >
           {children}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   )

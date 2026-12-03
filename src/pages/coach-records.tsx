@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { RootStackScreen } from '../navigation/types'
 import { Button, Field } from '../components/ui'
 import { UIIcon } from '../components/ui-icon'
@@ -149,7 +149,7 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
               }}
             >
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <CoachText style={{ ...typography.digits, fontSize: 19, lineHeight: 24 }}>{w.weightKg.toFixed(1)} 公斤</CoachText>
+                <CoachText style={{ fontSize: 19, lineHeight: 24 }}><Text style={typography.digits}>{w.weightKg.toFixed(1)}</Text> 公斤</CoachText>
                 <CoachText size="caption" tone="muted">{w.date}</CoachText>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

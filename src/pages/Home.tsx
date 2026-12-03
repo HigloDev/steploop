@@ -3,9 +3,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator,
   Alert,
-  Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,6 +22,7 @@ import { BuildingThumb } from '../components/BuildingThumb'
 import { AscentReferences } from '../components/ascent-references'
 import { SportButton } from '../components/sport-ui'
 import { WeekBars } from '../components/training-visuals'
+import { DataRefreshRegion } from '../components/data-refresh-region'
 import { FlowSheet } from '../components/flow-sheet'
 import { MotionPressable } from '../components/motion-pressable'
 import { TrackedImage } from '../components/tracked-image'
@@ -133,6 +133,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   const [latest, setLatest] = useState<ClimbWorkout | null>(null)
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
   const [buildingPicker, setBuildingPicker] = useState(false)
+  const [routeOpen, setRouteOpen] = useState(false)
   const [checkpoint, setCheckpoint] = useState<FusionCheckpoint | null>(null)
   const [legacyCheckpoint, setLegacyCheckpoint] = useState<ActiveWorkoutCheckpoint | null>(null)
   const [startFloor, setStartFloor] = useState(1)
@@ -145,6 +146,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
   const [nameDraft, setNameDraft] = useState('')
   const [managing, setManaging] = useState<BuildingTemplate | null>(null)
   const [loading, setLoading] = useState(true)
+  const [readingStats, setReadingStats] = useState(true)
+  const [pulling, setPulling] = useState(false)
   const [loadedOnce, setLoadedOnce] = useState(false)
   const loadedOnceRef = useRef(false)
   const loadErrorRef = useRef('')
@@ -161,10 +164,12 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
     return () => { mountedRef.current = false; ++reloadSeqRef.current }
   }, [])
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (fromPull = false) => {
     if (!mountedRef.current) return
     const seq = ++reloadSeqRef.current
     const isCurrent = () => mountedRef.current && seq === reloadSeqRef.current
+    setReadingStats(true)
+    if (fromPull) setPulling(true)
     if (!loadedOnceRef.current || loadErrorRef.current) setLoading(true)
     setLoadError('')
     loadErrorRef.current = ''
@@ -197,7 +202,11 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
       loadErrorRef.current = msg
       setLoadError(msg)
     } finally {
-      if (isCurrent()) setLoading(false)
+      if (isCurrent()) {
+        setLoading(false)
+        setReadingStats(false)
+        setPulling(false)
+      }
     }
   }, [])
 
@@ -373,6 +382,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
       <GlassBackdrop />
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void reload(true)}
+          tintColor={theme.brandText} colors={[theme.brandText]} progressBackgroundColor={theme.card} />}
         contentContainerStyle={[
           styles.content,
           { paddingTop: 8, paddingBottom: insets.bottom + dockInset + 24 },
@@ -400,19 +411,19 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                 已完成 {checkpoint.rounds.length} 轮 · {formatDuration((checkpoint.endedAt ?? checkpoint.savedAt) - checkpoint.startedAt)}
               </Text>
             </View>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               disabled={busy}
               onPress={() => navigation.navigate('ClimbWorkout', { resume: true })}
-              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }, busy && styles.disabled]}
+              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }]}
             >
               <Text style={[styles.resumeButtonText, { color: actionPaint.ink }]}>{checkpoint.endedAt ? '保存' : '继续'}</Text>
-            </Pressable>
-            <Pressable
+            </MotionPressable>
+            <MotionPressable
               accessibilityRole="button"
               disabled={busy}
               accessibilityLabel="放弃未结束的训练"
-              style={[styles.resumeDismiss, busy && styles.disabled]}
+              style={styles.resumeDismiss}
               hitSlop={8}
               onPress={() =>
                 Alert.alert('放弃这次训练？', '未保存的轮次会丢失。', [
@@ -422,7 +433,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               }
             >
               <UIIcon name="close" size={22} color={theme.muted} />
-            </Pressable>
+            </MotionPressable>
           </View>
         ) : null}
 
@@ -432,7 +443,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               <Text style={styles.resumeTitle}>旧版训练没有结束</Text>
               <Text style={styles.resumeText}>已完成 {legacyCheckpoint.completedRounds.length} 轮，可以保存成绩</Text>
             </View>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               disabled={busy}
               onPress={async () => {
@@ -446,10 +457,10 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                   setBusy(false)
                 }
               }}
-              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }, busy && styles.disabled]}
+              style={[styles.resumeButton, { backgroundColor: actionPaint.fill }]}
             >
               <Text style={[styles.resumeButtonText, { color: actionPaint.ink }]}>保存</Text>
-            </Pressable>
+            </MotionPressable>
           </View>
         ) : null}
 
@@ -459,19 +470,14 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               <UIIcon name="alert" size={20} color={theme.redInk} accessible={false} />
               <Text selectable style={styles.errorBannerText}>{loadError}</Text>
             </View>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="重新读取"
               onPress={() => void reload()}
               style={styles.errorRetryButton}
             >
               <Text style={styles.errorRetryText}>重新读取</Text>
-            </Pressable>
-          </View>
-        ) : loading ? (
-          <View style={[getGlassSurfaceStyle(theme, 'card'), styles.loadStrip]} accessibilityLiveRegion="polite">
-            <ActivityIndicator size="small" color={theme.brandText} />
-            <Text style={styles.empty}>正在读取本机记录…</Text>
+            </MotionPressable>
           </View>
         ) : null}
 
@@ -502,38 +508,36 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             <Text accessibilityRole="header" style={[styles.todayTitle, compactHero && styles.todayTitleCompact, motionRing && styles.heroOnDarkText]}>今日训练</Text>
             <View style={styles.heroHeadActions}>
               {selected ? (
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel={`管理当前楼栋 ${selected.name}`}
                   onPress={() => manage(selected)}
-                  style={({ pressed }) => [
+                  style={[
                     styles.manageIconAction,
                     motionRing && styles.heroFrostControl,
-                    pressed && { opacity: sport.opacity.pressed },
                   ]}
                 >
                   <UIIcon name="more" size={20} color={motionRing ? theme.heroInk : theme.inkSoft} accessible={false} />
-                </Pressable>
+                </MotionPressable>
               ) : null}
-              {buildings.length ? <Pressable
+              {buildings.length ? <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="我的楼栋"
                 onPress={openBuildingOrSetup}
-                style={({ pressed }) => [
+                style={[
                   styles.buildingAction,
-                    compactHero && { paddingHorizontal: 8 },
+                  compactHero && { paddingHorizontal: 8 },
                   motionRing && styles.heroFrostControl,
-                  pressed && { opacity: sport.opacity.pressed },
                 ]}
               >
                 <Text style={[styles.buildingActionText, motionRing && styles.heroOnDarkText]}>
                   我的楼栋
                 </Text>
-              </Pressable> : null}
+              </MotionPressable> : null}
             </View>
           </View>
 
-          {selected ? <Pressable
+          {selected ? <MotionPressable
             accessibilityRole="button"
             accessibilityLabel={`选择楼栋，当前 ${selected.name}`}
             onPress={openBuildingOrSetup}
@@ -543,11 +547,13 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             <Text style={[styles.buildingName, motionRing && styles.heroOnDarkText]} numberOfLines={2}>
               {selected.name}
             </Text>
-          </Pressable> : (
+          </MotionPressable> : (
             <Text style={[styles.buildingName, motionRing && styles.heroOnDarkText]}>{buildingLocation?.name ?? '在新楼栋开始'}</Text>
           )}
 
-          <View style={styles.routeMeta}>
+          <MotionPressable accessibilityRole="button"
+            accessibilityLabel={`查看楼栋路线，${selected?.name ?? '新楼栋'}，${selected?.startFloor ?? startFloor} 楼出发`}
+            onPress={() => setRouteOpen(true)} style={styles.routeMeta}>
             {selected ? (
               <View style={styles.routePoint}>
                 <View style={[styles.routeDot, styles.topDot, motionRing && styles.heroTopDot]} />
@@ -563,10 +569,10 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             {selected ? (
               <Text style={[styles.routeHint, motionRing && styles.heroMutedText]}>单趟 {Math.round(templateTotalAscentM(selected))} 米</Text>
             ) : null}
-          </View>
+          </MotionPressable>
 
           {!selected ? (
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={`起点与地点设置，当前起始楼层 ${startFloor} 楼，点按修改`}
               onPress={() => setFloorPicker(true)}
@@ -574,7 +580,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             >
               <Text style={[styles.floorChipText, motionRing && styles.heroOnDarkText]}>起点与地点</Text>
               <UIIcon name="pencil" size={14} color={motionRing ? theme.heroAccent : theme.brandInk} accessible={false} />
-            </Pressable>
+            </MotionPressable>
           ) : null}
 
           {!selected || selected.needsCalibration ? (
@@ -595,24 +601,24 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
           />
         </View>
 
-        <View style={[getGlassSurfaceStyle(theme, 'feature'), styles.weekBento]}>
+        <DataRefreshRegion busy={readingStats} label="正在读取本周训练记录" style={[getGlassSurfaceStyle(theme, 'feature'), styles.weekBento]}>
           <View style={styles.weekHeading}>
             <View style={styles.weekHeadingCopy}>
               <Text accessibilityRole="header" style={styles.weekHeadingText}>本周向上</Text>
               <Text style={styles.weekRange}>{weekRangeLabel}</Text>
             </View>
             <View style={styles.weekActions}>
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="分享本周成果"
                 disabled={dataUnavailable}
                 accessibilityState={{ disabled: dataUnavailable }}
                 onPress={() => navigation.navigate('WeeklyShare')}
-                style={[styles.weekAction, dataUnavailable && styles.disabled]}
+                style={styles.weekAction}
               >
                 <UIIcon name="share" size={19} color={theme.brandText} accessible={false} />
-              </Pressable>
-              <Pressable
+              </MotionPressable>
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="查看全部记录"
                 onPress={() => navigation.jumpTo('History', { dayAt: undefined })}
@@ -620,7 +626,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               >
                 <Text style={styles.weekActionText}>全部记录</Text>
                 <UIIcon name="chevron-right" size={15} color={theme.brandInk} accessible={false} />
-              </Pressable>
+              </MotionPressable>
             </View>
           </View>
 
@@ -714,8 +720,22 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             </View>
             <UIIcon name="chevron-right" size={17} color={theme.brandInk} accessible={false} />
           </MotionPressable>
-        </View>
+        </DataRefreshRegion>
       </ScrollView>
+
+      <FlowSheet visible={routeOpen} title={selected?.name ?? '新楼栋路线'} onClose={() => setRouteOpen(false)}>
+        <Text style={styles.modalSecondaryText}>
+          {selected ? `${selected.startFloor} 楼出发 · ${floorAfterLabel(selected)} 楼折返` : `${startFloor} 楼出发`}
+        </Text>
+        <Text style={styles.modalHint}>
+          {selected ? `单趟 ${floorCount(selected)} 层 · 约 ${Math.round(templateTotalAscentM(selected))} 米` : '第一轮逐层确认，到顶后可保存楼栋模板。'}
+        </Text>
+        <Text style={styles.modalHint}>{(selected ? selected.location : buildingLocation)?.name ?? '尚未选择地点'}</Text>
+        <SportButton title={buildings.length ? '选择其他楼栋' : '设置起点与地点'} secondary onPress={() => {
+          setRouteOpen(false)
+          openBuildingOrSetup()
+        }} />
+      </FlowSheet>
 
       <AscentReferences
         visible={referencesOpen}
@@ -747,7 +767,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                   <View style={[styles.dayBarFill, { width: `${Math.round(ratio * 100)}%`, backgroundColor: theme.brandText }]} />
                 ) : null}
               </View>
-              <Text style={styles.dayValue}>{day.floors} 层</Text>
+              <Text style={styles.dayValue}><Text style={typography.digits}>{day.floors}</Text> 层</Text>
               <UIIcon name="chevron-right" size={15} color={theme.brandInk} accessible={false} />
             </MotionPressable>
           )
@@ -757,7 +777,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
       <FlowSheet visible={buildingPicker} title="选择今天的楼栋" onClose={() => setBuildingPicker(false)}>
         {buildings.map(building => (
           <View key={building.id} style={styles.pickerRow}>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={`选择 ${building.name}`}
               accessibilityState={{ selected: selected?.id === building.id }}
@@ -779,8 +799,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               {selected?.id === building.id ? (
                 <UIIcon name="check-circle" size={23} color={theme.brandText} accessible={false} />
               ) : null}
-            </Pressable>
-            <Pressable
+            </MotionPressable>
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={`管理 ${building.name}`}
               onPress={() => {
@@ -790,7 +810,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               style={styles.more}
             >
               <UIIcon name="more" size={23} color={theme.muted} />
-            </Pressable>
+            </MotionPressable>
           </View>
         ))}
         <SportButton
@@ -811,31 +831,31 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
         <Text style={styles.buildingName}>起始楼层</Text>
         <Text style={styles.modalHint}>楼层编号没有 0 楼，地下室选负数。</Text>
         <View style={styles.stepper}>
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="降低起始楼层"
             disabled={startFloor <= -5}
             onPress={() => shiftFloor(-1)}
             accessibilityState={{ disabled: startFloor <= -5 }}
-            style={[styles.stepButton, startFloor <= -5 && styles.disabled]}
+            style={styles.stepButton}
           >
             <UIIcon name="minus" size={32} color={theme.ink} />
-          </Pressable>
+          </MotionPressable>
           <Text style={styles.stepValue} numberOfLines={1} adjustsFontSizeToFit accessibilityLiveRegion="polite">
             {startFloor}
           </Text>
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="提高起始楼层"
             disabled={startFloor >= 60}
             onPress={() => shiftFloor(1)}
             accessibilityState={{ disabled: startFloor >= 60 }}
-            style={[styles.stepButton, { backgroundColor: actionPaint.fill }, startFloor >= 60 && styles.disabled]}
+            style={[styles.stepButton, { backgroundColor: actionPaint.fill }]}
           >
             <UIIcon name="plus" size={32} color={actionPaint.ink} />
-          </Pressable>
+          </MotionPressable>
         </View>
-        <Pressable
+        <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={buildingLocation ? '更改地点，' + buildingLocation.name : '选择地点'}
           onPress={pickBuildingLocation}
@@ -847,14 +867,14 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             <Text style={styles.modalHint}>{buildingLocation?.name ?? '在地图上标记这栋楼'}</Text>
           </View>
           <UIIcon name="chevron-right" size={20} color={theme.mutedStrong} />
-        </Pressable>
-        <Pressable
+        </MotionPressable>
+        <MotionPressable
           accessibilityRole="button"
           onPress={() => setFloorPicker(false)}
           style={[styles.modalPrimary, { backgroundColor: actionPaint.fill }]}
         >
           <Text style={[styles.modalPrimaryText, { color: actionPaint.ink }]}>确定</Text>
-        </Pressable>
+        </MotionPressable>
       </FlowSheet>
 
       <FlowSheet
@@ -890,22 +910,22 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
             <Text style={styles.modalHint}>给常用楼栋起一个好记的名字 · {nameDraft.length}/24</Text>
             {actionError ? <Text accessibilityRole="alert" selectable style={{ color: theme.redInk }}>{actionError}</Text> : null}
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => setRenaming(null)}
-                style={[styles.modalSecondary, { flex: 1, backgroundColor: theme.surfaceSoft }, busy && styles.disabled]}
+                style={[styles.modalSecondary, { flex: 1, backgroundColor: theme.surfaceSoft }]}
               >
                 <Text style={styles.modalSecondaryText}>取消</Text>
-              </Pressable>
-              <Pressable
+              </MotionPressable>
+              <MotionPressable
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => void confirmRename()}
-                style={[styles.modalPrimary, { flex: 1, backgroundColor: actionPaint.fill }, busy && styles.disabled]}
+                style={[styles.modalPrimary, { flex: 1, backgroundColor: actionPaint.fill }]}
               >
                 <Text style={[styles.modalPrimaryText, { color: actionPaint.ink }]}>{busy ? '保存中…' : '保存'}</Text>
-              </Pressable>
+              </MotionPressable>
             </View>
           </>
         ) : managing ? (
@@ -914,7 +934,7 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
               从 {managing.startFloor} 楼出发 · {floorCount(managing)} 层 · 约 {Math.round(templateTotalAscentM(managing))} 米
             </Text>
             <View style={{ backgroundColor: theme.surfaceSoft, borderRadius: 16, overflow: 'hidden' }}>
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 onPress={() => {
                   setNameDraft(managing.name)
@@ -926,8 +946,8 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                 <UIIcon name="pencil" size={22} color={theme.ink} />
                 <Text style={[styles.modalSecondaryText, { flex: 1 }]}>重命名</Text>
                 <UIIcon name="chevron-right" size={24} color={theme.muted} />
-              </Pressable>
-              <Pressable
+              </MotionPressable>
+              <MotionPressable
                 accessibilityRole="button"
                 onPress={() => {
                   const building = managing
@@ -939,16 +959,16 @@ export default function HomeScreen({ navigation, route }: MainTabScreen<'Train'>
                 <UIIcon name="target" size={22} color={theme.ink} />
                 <Text style={[styles.modalSecondaryText, { flex: 1 }]}>重新标定</Text>
                 <UIIcon name="chevron-right" size={24} color={theme.muted} />
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => removeBuilding(managing)} style={styles.manageRow}>
+              </MotionPressable>
+              <MotionPressable accessibilityRole="button" onPress={() => removeBuilding(managing)} style={styles.manageRow}>
                 <UIIcon name="trash" size={22} color={theme.redInk} />
                 <Text style={{ color: theme.redInk, fontSize: 16, fontWeight: '700', flex: 1 }}>删除楼栋模板</Text>
                 <UIIcon name="chevron-right" size={24} color={theme.muted} />
-              </Pressable>
+              </MotionPressable>
             </View>
-            <Pressable accessibilityRole="button" onPress={() => setManaging(null)} style={styles.modalSecondary}>
+            <MotionPressable accessibilityRole="button" onPress={() => setManaging(null)} style={styles.modalSecondary}>
               <Text style={styles.modalSecondaryText}>完成</Text>
-            </Pressable>
+            </MotionPressable>
           </>
         ) : null}
       </FlowSheet>
@@ -995,15 +1015,6 @@ function makeStyles(theme: Theme) {
       justifyContent: 'center',
     },
     errorRetryText: { ...typography.label, color: theme.redInk, fontWeight: '700' },
-    loadStrip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      borderRadius: theme.radius.md,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
-      marginBottom: 12,
-    },
     hero: { borderRadius: 24, padding: 16, minHeight: 188, gap: 4, overflow: 'hidden' },
     heroMotionRing: {
       backgroundColor: theme.heroSurface,
@@ -1060,7 +1071,7 @@ function makeStyles(theme: Theme) {
     buildingTap: { minHeight: 48, alignSelf: 'flex-start', maxWidth: '70%', justifyContent: 'center' },
     buildingName: { color: theme.ink, fontSize: 17, lineHeight: 24, fontWeight: '700' },
     buildingMeta: { color: theme.mutedStrong, fontSize: 13, lineHeight: 19, marginTop: 2 },
-    routeMeta: { alignItems: 'flex-start', gap: 5, paddingVertical: 4 },
+    routeMeta: { alignSelf: 'flex-start', minWidth: 48, minHeight: 48, alignItems: 'flex-start', justifyContent: 'center', gap: 5, paddingVertical: 4 },
     routePoint: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
     routeDot: { width: 8, height: 8, alignSelf: 'center', borderRadius: 4, borderColor: theme.brandText, borderWidth: 2 },
     topDot: { backgroundColor: theme.brandText },
@@ -1082,7 +1093,6 @@ function makeStyles(theme: Theme) {
     startHint: { color: theme.mutedStrong, fontSize: sport.type.caption, lineHeight: 19, marginTop: 4 },
     startLift: { marginTop: 8, marginBottom: 14 },
     startButton: { borderRadius: 22, minHeight: 56 },
-    disabled: { opacity: sport.opacity.disabled },
     weekBento: { alignSelf: 'stretch', borderRadius: theme.radius.lg, padding: 16 },
     weekHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
     weekHeadingCopy: { flex: 1, minWidth: 150, gap: 2 },
@@ -1125,13 +1135,12 @@ function makeStyles(theme: Theme) {
     latestName: { ...typography.label, color: theme.ink, flexShrink: 1 },
     latestMeta: { ...typography.caption, color: theme.mutedStrong, marginTop: 2 },
     emptySmall: { ...typography.caption, color: theme.mutedStrong },
-    empty: { flexShrink: 1, color: theme.mutedStrong, fontSize: 13, lineHeight: 20 },
     dayRow: { minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.lineSoft },
     dayContent: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 },
     dayCaption: { ...typography.secondary, color: theme.ink, fontWeight: '600', minWidth: 108 },
     dayBarTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.lineSoft, overflow: 'hidden' },
     dayBarFill: { height: '100%', borderRadius: 3 },
-    dayValue: { ...typography.digits, color: theme.ink, fontSize: 15, minWidth: 42, textAlign: 'right' },
+    dayValue: { color: theme.ink, fontSize: 15, minWidth: 42, textAlign: 'right' },
     pickerRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.lineSoft },
     pickerSelect: { flex: 1, minHeight: 72, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
     more: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },

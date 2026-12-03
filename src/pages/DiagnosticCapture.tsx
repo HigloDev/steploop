@@ -16,6 +16,7 @@ import { usePreventRemove } from '@react-navigation/native'
 
 import { UIIcon } from '../components/ui-icon'
 import { FlowSheet } from '../components/flow-sheet'
+import { describeReading, DigitRun } from '../components/digit-run'
 import { formatDuration } from '../core/math'
 import { Header } from '../components/Header'
 import { Button, Card } from '../components/ui'
@@ -402,6 +403,7 @@ export default function DiagnosticCaptureScreen({
     return () => subscription.remove()
   })
 
+  const clock = formatDuration(elapsedMs)
   return (
     <View style={styles.page}>
       <GlassBackdrop />
@@ -580,7 +582,9 @@ export default function DiagnosticCaptureScreen({
             <Text style={styles.annotationTitle}>采集状态</Text>
             <Text style={{ color: recording ? theme.brandText : theme.mutedStrong, fontSize: 17, fontWeight: '800' }}>{recording ? '● 采集中' : exporting ? '正在导出' : hasPendingBundle ? '可重试导出' : '待机'}</Text>
           </View>
-          <Text style={{ ...typography.digits, color: theme.ink, fontSize: 62, lineHeight: 74, textAlign: 'center', marginVertical: 8 }}>{formatDuration(elapsedMs)}</Text>
+          <View style={{ alignItems: 'center', marginVertical: 8 }}>
+            <DigitRun value={clock} color={theme.ink} fontSize={62} lineHeight={74} accessibilityLabel={`采集用时 ${describeReading(clock)}`} />
+          </View>
           <View style={[styles.metrics, { borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 10, marginTop: 0 }]}>
             {[
               ['样本', String(sampleCount)], ['气压计', barometerAvailable ? '有' : '无'],

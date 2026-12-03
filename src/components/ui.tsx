@@ -14,7 +14,6 @@ import {
   StyleProp,
   PressableProps,
 } from 'react-native'
-import { useReducedMotion } from 'react-native-reanimated'
 import { getPrimaryActionPaint, typography, useTheme, useThemeStyles, Theme } from '../theme'
 import { getGlassSurfaceStyle } from './glass-material'
 import { MotionPressable } from './motion-pressable'
@@ -22,10 +21,7 @@ import { triggerHaptic } from '../services/preferences'
 
 type Variant = 'primary' | 'secondary' | 'danger'
 
-/** 统一系统「减少动态」钩子，直接代理 Reanimated 同步状态，避免首帧闪动。 */
-export function useReduceMotion(): boolean {
-  return useReducedMotion()
-}
+export { useReduceMotion } from '../hooks/use-reduce-motion'
 
 interface ButtonProps extends Omit<PressableProps, 'style'> {
   title: string
@@ -159,6 +155,7 @@ export function Field({
 }: FieldProps) {
   const theme = useTheme()
   const styles = useThemeStyles(makeStyles)
+  const [focused, setFocused] = React.useState(false)
   return (
     <View style={[styles.field, style]}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -166,7 +163,10 @@ export function Field({
         accessibilityLabel={label}
         accessibilityState={{ disabled: !editable }}
         editable={editable}
-        style={[styles.input, multiline && styles.inputMultiline]}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        selectionColor={theme.brandText}
+        style={[styles.input, multiline && styles.inputMultiline, focused && editable && { borderColor: theme.brandText }]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}

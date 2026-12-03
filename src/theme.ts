@@ -18,6 +18,7 @@ export interface ShadowStyle {
 
 /** 节奏 token：120 / 180 / 320ms，配合明确的进出场曲线与紧实弹簧。 */
 export interface MotionTokens {
+  press: number
   fast: number
   base: number
   slow: number
@@ -27,6 +28,8 @@ export interface MotionTokens {
     move: readonly [number, number, number, number]
   }
   spring: { dampingRatio: number; duration: number }
+  touchSpring: { stiffness: number; damping: number; mass: number }
+  surfaceSpring: { stiffness: number; damping: number; mass: number }
 }
 
 /** 玻璃材质：透明度、真实虚化强度、1px 以内描边与顶部高光。 */
@@ -179,7 +182,8 @@ export const typography = {
 
 const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32 } as const
 const radius = { xs: 6, sm: 10, md: 16, lg: 22, xl: 28, pill: 999 } as const
-const motion: MotionTokens = {
+export const motion: MotionTokens = {
+  press: 85,
   fast: 120,
   base: 180,
   slow: 320,
@@ -189,6 +193,8 @@ const motion: MotionTokens = {
     move: [0.77, 0, 0.175, 1],
   },
   spring: { dampingRatio: 0.8, duration: 300 },
+  touchSpring: { stiffness: 640, damping: 33, mass: 0.6 },
+  surfaceSpring: { stiffness: 390, damping: 36, mass: 0.88 },
 }
 
 const glassLightBase: GlassTokens = {

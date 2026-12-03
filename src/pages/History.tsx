@@ -22,6 +22,8 @@ import { Disclosure } from '../components/disclosure'
 import { Header } from '../components/Header'
 import { FlowSheet } from '../components/flow-sheet'
 import { MotionPressable } from '../components/motion-pressable'
+import { DataRefreshRegion } from '../components/data-refresh-region'
+import { MetricText } from '../components/metric-text'
 import { StatPair } from '../components/sport-ui'
 import { TrendChart } from '../components/training-visuals'
 import { loadFusionCheckpoint } from '../services/building-storage'
@@ -296,7 +298,7 @@ const HistoryCardRow = memo(function HistoryCardRow({
               </Text>
             </View>
             <View style={styles.cardMetaRow}>
-              <Text style={styles.cardMetrics}>{card.metricsLine}</Text>
+              <MetricText style={styles.cardMetrics}>{card.metricsLine}</MetricText>
               {clock ? <Text style={styles.cardTime}>{clock}</Text> : null}
             </View>
             {card.interrupted || card.statusTone === 'warn' ? (
@@ -335,6 +337,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
   const [week, setWeek] = useState({ validWorkouts: 0, floors: 0, ascentM: 0, consecutiveWeeks: 0 })
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [readingSummary, setReadingSummary] = useState(false)
   const refreshRequest = useRef(0)
   const [loadError, setLoadError] = useState('')
   const [checkpoint, setCheckpoint] = useState<ActiveWorkoutCheckpoint | null>(null)
@@ -348,6 +351,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
 
   const refresh = useCallback(async (fromPull = false) => {
     const request = ++refreshRequest.current
+    setReadingSummary(true)
     if (fromPull) setRefreshing(true)
     try {
       const [nextWorkouts, sessions, cp, summary, fusionCp] = await Promise.all([
@@ -384,6 +388,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
     } finally {
       if (request === refreshRequest.current) {
         setLoading(false)
+        setReadingSummary(false)
         setRefreshing(false)
       }
     }
@@ -546,7 +551,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
 
             {!searchOpen && !loading && !loadError ? (
               <>
-                {!loading && !loadError ? (
+                <DataRefreshRegion busy={readingSummary} label="正在更新累计爬升和训练次数">
                   <View style={[styles.glassSummaryRow, stackedSummary && styles.glassSummaryRowStacked]}>
                     <MotionPressable
                       accessibilityRole="button"
@@ -591,7 +596,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                       <StatPair large label="本周训练" value={String(week.validWorkouts)} unit="次" />
                     </View>
                   </View>
-                ) : null}
+                </DataRefreshRegion>
 
                 <Disclosure
                   icon="chart"
@@ -623,10 +628,9 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                     {trendPoints.map(point => (
                       <View key={point.bucketStart} style={styles.trendItem}>
                         <Text style={styles.trendLabel}>{point.label}</Text>
-                        <Text style={styles.trendValue}>
-                          {point.workouts} 次 · {point.floors} 层 · {point.ascentM.toFixed(0)} 米 ·{' '}
-                          {formatDuration(point.activeDurationMs)}
-                        </Text>
+                        <MetricText style={styles.trendValue}>
+                          {`${point.workouts} 次 · ${point.floors} 层 · ${point.ascentM.toFixed(0)} 米 · ${formatDuration(point.activeDurationMs)}`}
+                        </MetricText>
                         {point.bestRoundMs !== undefined ? (
                           <Text style={styles.trendSub}>最快单轮 {formatDuration(point.bestRoundMs)}</Text>
                         ) : null}
@@ -644,11 +648,11 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                       {routeBests.map(best => (
                         <View key={best.templateId} style={styles.trendItem}>
                           <Text style={styles.trendLabel}>{routeNameOf(workouts, best.templateId)}</Text>
-                          <Text style={styles.trendValue}>
-                            {best.bestRoundMs !== undefined ? `最快单轮 ${formatDuration(best.bestRoundMs)}` : '暂无完整轮'}{' '}
-                            · {best.bestWorkoutFloors ?? 0} 层 · {(best.bestWorkoutAscentM ?? 0).toFixed(0)} 米
-                            {best.fromCorrected ? ' · 含人工修正' : ''}
-                          </Text>
+                          <MetricText style={styles.trendValue}>
+                            {(best.bestRoundMs !== undefined ? `最快单轮 ${formatDuration(best.bestRoundMs)}` : '暂无完整轮')
+                              + ` · ${best.bestWorkoutFloors ?? 0} 层 · ${(best.bestWorkoutAscentM ?? 0).toFixed(0)} 米`
+                              + (best.fromCorrected ? ' · 含人工修正' : '')}
+                          </MetricText>
                         </View>
                       ))}
                     </View>
@@ -911,7 +915,7 @@ const makeStyles = (theme: Theme) => {
       marginTop: 2,
     },
     cardMetrics: {
-      ...typography.digits,
+      ...typography.label,
       color: theme.ink,
       fontSize: 16,
       lineHeight: 22,

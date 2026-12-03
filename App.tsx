@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useAppFontsReady } from './src/components/app-fonts'
 import { ActivityIndicator, View } from 'react-native'
 import { NavigationContainer } from '@react-navigation/native'
+import { ReduceMotion, ReducedMotionConfig } from 'react-native-reanimated'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
@@ -100,6 +101,7 @@ function AppContent() {
 
   return (
     <SafeAreaProvider>
+      <ReducedMotionConfig mode={reduceMotion ? ReduceMotion.Always : ReduceMotion.Never} />
       <View style={{ flex: 1, backgroundColor: theme.paper }} onLayout={() => {
         if (firstLayoutReady.current) return
         firstLayoutReady.current = true
@@ -130,7 +132,8 @@ function AppContent() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: theme.paper },
-            animation: reduceMotion ? 'fade' : 'default',
+            animation: reduceMotion ? 'none' : 'fade',
+            animationDuration: theme.motion.base,
           }}
         >
           <Stack.Screen name="Privacy" component={PrivacyScreen} />
@@ -142,7 +145,6 @@ function AppContent() {
             component={WorkoutScreen}
             options={{
               gestureEnabled: false,
-              animation: reduceMotion ? 'fade' : 'slide_from_bottom',
               contentStyle: { backgroundColor: workoutPalette.bg },
             }}
           />

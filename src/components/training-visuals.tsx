@@ -125,8 +125,8 @@ export function RoundBreakdown({
             <View style={{ flex: 1, gap: sport.space.xs }}>
               <View style={styles.roundHeading}>
                 <Text style={{ color: theme.ink, fontSize: sport.type.body, fontWeight: '600' }}>{label}</Text>
-                <Text style={{ ...typography.digits, color: theme.ink, fontSize: 18 }}>
-                  {pending ? '待确认' : `${floors} 层`}
+                <Text style={{ color: theme.ink, fontSize: sport.type.secondary }}>
+                  {pending ? '待确认' : <><Text style={[typography.digits, { fontSize: 18 }]}>{floors}</Text> 层</>}
                 </Text>
               </View>
               <View style={[styles.roundTrack, { height: 6, backgroundColor: theme.lineSoft }]}>
@@ -182,7 +182,9 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
     >
       <View style={styles.roundHeading}>
         <Text style={{ color: theme.inkSoft, fontSize: sport.type.secondary, flexShrink: 1 }}>{selected.label}</Text>
-        <Text style={{ ...typography.digits, color: theme.brandInk, fontSize: 19 }}>{Math.round(selected.ascentM)} 米</Text>
+        <Text style={{ color: theme.brandInk, fontSize: sport.type.secondary }}>
+          <Text style={[typography.digits, { fontSize: 19 }]}>{Math.round(selected.ascentM)}</Text> 米
+        </Text>
       </View>
       <ScrollView
         key={chartKey}
@@ -242,7 +244,7 @@ const styles = StyleSheet.create({
   bar: { width: '64%', maxWidth: 14, borderRadius: 3 },
   barMotionRing: { width: '58%', maxWidth: 12, borderRadius: 999 },
   dayLabel: { minWidth: 20, minHeight: 20, paddingHorizontal: 2, borderRadius: sport.radius.pill, justifyContent: 'center', alignItems: 'center' },
-  dayText: { fontSize: sport.type.micro, fontWeight: '500' },
+  dayText: { fontSize: sport.type.caption, fontWeight: '500', textAlign: 'center' },
   round: { minHeight: 84, paddingVertical: sport.space.lg, flexDirection: 'row', alignItems: 'center', gap: sport.space.md },
   roundIndex: { width: 42, height: 46, borderRadius: sport.radius.small, alignItems: 'center', justifyContent: 'center' },
   roundHeading: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: sport.space.sm },

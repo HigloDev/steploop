@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react'
-import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Alert, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { UIIcon, resolveUIIconName } from '../components/ui-icon'
 import { TrackedImage } from '../components/tracked-image'
 import { MainTabScreen } from '../navigation/types'
@@ -13,11 +13,12 @@ import {
 } from '../core/coach'
 import type { CoachEnrollment } from '../core/coach'
 import { setEnrollmentStatus } from '../services/coach-storage'
-import { getCourseIconAccent, getThemeSkinId, isLargeText, isMotionRing, skinTypography, sport, useTheme } from '../theme'
+import { getCourseIconAccent, getThemeSkinId, isLargeText, isMotionRing, skinTypography, sport, typography, useTheme } from '../theme'
 import { getThemeStairwell } from '../skin-assets'
 import { getGlassSurfaceStyle } from '../components/glass-material'
 import { MotionHeroSurfaceArt, MotionRingArc } from '../components/motion-ring-graphics'
 import { MotionPressable } from '../components/motion-pressable'
+import { DataRefreshRegion } from '../components/data-refresh-region'
 
 export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   const t = useTheme(), data = useCoachData(navigation)
@@ -27,6 +28,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   const mode = t.isDark ? 'dark' : 'light'
   const stairwellSource = getThemeStairwell(skinId, mode)
   const [busy, setBusy] = useState(false)
+  const [pulling, setPulling] = useState(false)
   const [manageOpen, setManageOpen] = useState(false)
   const lock = useRef(false)
   const s = data.state, today = todayKey()
@@ -150,7 +152,12 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
     ? Number((recent.weightKg - e.targetWeightKg).toFixed(1))
     : undefined
 
-  return <CoachPage title="教练" back={false} hero={s && !e ? introduction : undefined}>
+  return <CoachPage title="教练" back={false} hero={s && !e ? introduction : undefined}
+    refreshControl={<RefreshControl refreshing={pulling} colors={[t.brandText]} tintColor={t.brandText}
+      onRefresh={() => {
+        setPulling(true)
+        void data.refresh().finally(() => setPulling(false))
+      }} />}>
     <CoachMessage error={data.error} loading={data.loading && !s} retry={() => void data.refresh()} />
     {s ? <>
       {e ? <>
@@ -303,7 +310,8 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               </Pressable>
             }
           >
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <DataRefreshRegion busy={data.loading} label="正在更新本周课程进度">
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <View style={{ gap: 2, flexShrink: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
                   <CoachText size="metric">{summary.completed} / {summary.planned}</CoachText>
@@ -318,13 +326,14 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
                   strokeWidth={5.5}
                   reducedMotion={reduced}
                   center={
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: t.brandText, fontVariant: ['tabular-nums'] }}>
+                    <Text style={{ ...typography.digits, fontSize: 15, color: t.brandText }}>
                       {summary.planned > 0 ? `${Math.min(100, Math.round((summary.completed / summary.planned) * 100))}%` : '0%'}
                     </Text>
                   }
                 />
               ) : null}
-            </View>
+              </View>
+            </DataRefreshRegion>
             {summary.attempted > summary.completed ? (
               <CoachText size="caption" tone="muted">未完成的努力也已保留在训练记录中。</CoachText>
             ) : null}
@@ -511,7 +520,8 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
       </> : <>
         {stages('继续已暂停的阶段', pausedEnrollments)}
         {/* 未报名状态：干净的课程目录（去除了冗余的重复体重按钮） */}
-        <CoachSection title="选择课程" meta="一次专注一个阶段">
+        <DataRefreshRegion busy={data.loading} label="正在更新课程目录">
+          <CoachSection title="选择课程" meta="一次专注一个阶段">
           {COACH_COURSES.map((course, index) => {
             const iconAccent = getCourseIconAccent(t, course.id)
             return (
@@ -545,7 +555,8 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               </MotionPressable>
             )
           })}
-        </CoachSection>
+          </CoachSection>
+        </DataRefreshRegion>
 
         <View style={[getGlassSurfaceStyle(t, 'card'), { paddingHorizontal: 14, paddingVertical: 4 }]}>
           <Pressable
