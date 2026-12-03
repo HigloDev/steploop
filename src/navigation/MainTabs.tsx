@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Easing, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { BottomTabBarHeightCallbackContext, BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { TabActions } from '@react-navigation/native'
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
+import { TabActions, useNavigationState } from '@react-navigation/native'
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { MainTabParamList } from './types'
@@ -34,7 +34,6 @@ const TAB_LABEL: Record<TabRouteName, string> = { Train: '训练', Coach: '教�
 const GLASS_TAB_RADIUS = 14
 const GLASS_TAB_PADDING = 4
 const GLASS_TAB_GAP = 5
-const TAB_TRANSITION = { animation: 'timing', config: { duration: motion.base, easing: Easing.out(Easing.cubic) } } as const
 
 /** 大字号时 Dock 同步增高，保证标签在 130% 字号下不裁切。 */
 function glacierDockHeight(fontScale: number): number {
@@ -60,6 +59,18 @@ const GlacierMarkReadyContext = createContext<(name: TabRouteName) => void>(() =
 function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<any>) {
   function GlacierScreen(props: any) {
     const markReady = useContext(GlacierMarkReadyContext)
+    const selected = useNavigationState(state => state.routes[state.index]?.name === routeName)
+    const theme = useTheme()
+    const reduced = useReduceMotion()
+    const entrance = useSharedValue(routeName === 'Train' || reduced ? 1 : 0)
+    useEffect(() => {
+      if (reduced) entrance.set(1)
+      else if (selected) entrance.set(withTiming(1, { duration: motion.base, easing: Easing.out(Easing.cubic) }))
+      else entrance.set(0)
+    }, [selected, reduced, entrance])
+    // Fade the paper over the new content. Compositing the full glass scene into
+    // a translucent layer re-renders the blur target on every animation frame.
+    const entranceStyle = useAnimatedStyle(() => ({ opacity: 0.2 * (1 - entrance.get()) }))
     return (
       <View style={styles.screenFrame}>
         <BlurTargetView
@@ -69,6 +80,8 @@ function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<
         >
           <Screen {...props} />
         </BlurTargetView>
+        {!reduced && <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
+          style={[StyleSheet.absoluteFill, { backgroundColor: theme.paper }, entranceStyle]} />}
       </View>
     )
   }
@@ -119,6 +132,16 @@ function GlacierDockBar(props: BottomTabBarProps) {
   const reportHeight = useContext(BottomTabBarHeightCallbackContext)
   const dockSlot = dockHeight + insets.bottom + GLASS_DOCK_MARGIN
   const reduced = useReduceMotion()
+  const [settledRoute, setSettledRoute] = useState(focusedName)
+  useEffect(() => {
+    if (settledRoute === focusedName) return
+    if (reduced) {
+      setSettledRoute(focusedName)
+      return
+    }
+    const timer = setTimeout(() => setSettledRoute(focusedName), motion.base)
+    return () => clearTimeout(timer)
+  }, [settledRoute, focusedName, reduced])
   const horizontalInset = Math.max(GLASS_DOCK_H_MARGIN, insets.left, insets.right)
   const tabWidth = (width - 2 * (horizontalInset + GLASS_TAB_PADDING) - GLASS_TAB_GAP * (routes.length - 1)) / routes.length
   const activeX = index * (tabWidth + GLASS_TAB_GAP)
@@ -152,7 +175,8 @@ function GlacierDockBar(props: BottomTabBarProps) {
         ]}
       >
         <View style={[styles.dockShell, { borderRadius: theme.radius.lg }]}>
-          <GlassDockBackground routeName={focusedName} />
+          {settledRoute === focusedName ? <GlassDockBackground routeName={focusedName} />
+            : <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.card }]} />}
           <View accessibilityRole="tablist" style={styles.dockButtons}>
             <Animated.View
               pointerEvents="none"
@@ -211,7 +235,6 @@ function renderMainTabBar(props: BottomTabBarProps) {
 
 export default function MainTabs() {
   const { fontScale } = useWindowDimensions()
-  const reduced = useReduceMotion()
   const [readyRoutes, setReadyRoutes] = useState<Partial<Record<TabRouteName, boolean>>>({})
   const markReady = useCallback((name: TabRouteName) => {
     setReadyRoutes(prev => (prev[name] ? prev : { ...prev, [name]: true }))
@@ -226,8 +249,9 @@ export default function MainTabs() {
           screenListeners={{ tabPress: () => { void triggerHaptic('selection') } }}
           screenOptions={({ route }) => ({
             headerShown: false,
-            animation: reduced ? 'none' : 'fade',
-            transitionSpec: reduced ? undefined : TAB_TRANSITION,
+            // The entering scene animates above. Detach the outgoing scene immediately
+            // so the two glass surfaces never have to be composited together.
+            animation: 'none',
             tabBarAccessibilityLabel: TAB_LABEL[route.name],
             tabBarStyle: {
               height: glacierDockHeight(fontScale),
