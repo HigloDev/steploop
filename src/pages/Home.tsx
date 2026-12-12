@@ -379,8 +379,9 @@ export default function HomeScreen({ navigation, route, tabScrollRef }: MainTabS
     if (!startDay || !endDay) return '本周'
     const start = new Date(startDay.at)
     const end = new Date(endDay.at)
+    if (compactStats) return `${start.getMonth() + 1}/${start.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`
     return `${start.getMonth() + 1}月${start.getDate()}日 – ${end.getMonth() + 1}月${end.getDate()}日`
-  }, [week.days])
+  }, [week.days, compactStats])
 
   const maxDayFloors = Math.max(1, ...week.days.map(day => day.floors))
 
@@ -688,7 +689,7 @@ export default function HomeScreen({ navigation, route, tabScrollRef }: MainTabS
                 <Text style={styles.weekUnit}>米</Text>
               </View>
             </MotionPressable>
-            <View style={styles.weekStats}>
+            <View style={[styles.weekStats, !compactStats && styles.weekStatsInline]}>
               <View style={styles.weekStatPair}>
                 <Text style={styles.weekLabel}>爬升层数</Text>
                 <Text numberOfLines={1} adjustsFontSizeToFit style={styles.weekStatValue}>{dataUnavailable ? '—' : week.floors}<Text style={styles.weekUnit}> 层</Text></Text>
@@ -1145,7 +1146,8 @@ function makeStyles(theme: Theme) {
     weekValue: { ...typography.digits, color: theme.brandText, fontSize: 38, lineHeight: 46, flexShrink: 1 },
     weekUnit: { ...typography.caption, color: theme.mutedStrong },
     weekLandmark: { ...typography.caption, color: theme.mutedStrong, marginTop: 2 },
-    weekStats: { flexDirection: 'row', flexGrow: 1, gap: 8 },
+    weekStats: { flexDirection: 'row', gap: 8 },
+    weekStatsInline: { flex: 1, minWidth: 0 },
     weekStatPair: { flex: 1, minWidth: 0 },
     weekStatValue: { ...typography.digits, fontSize: 32, lineHeight: 46, color: theme.ink },
     weekChartZone: { minHeight: 48 },

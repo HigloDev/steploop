@@ -18,7 +18,8 @@ export function WeekBars({ days, inverted = false, compact = false, showValues =
 }) {
   const theme = useTheme()
   const motionRing = isMotionRing(theme)
-  const maximum = Math.max(1, ...days.map(day => day.floors))
+  const peak = Math.max(0, ...days.map(day => day.floors))
+  const maximum = Math.max(1, peak)
   const today = new Date().toDateString()
   const ink = inverted ? theme.heroMuted : theme.muted
   return (
@@ -32,7 +33,7 @@ export function WeekBars({ days, inverted = false, compact = false, showValues =
         const current = new Date(day.at).toDateString() === today
         const column = (
           <>
-            <View style={[styles.track, showValues && { height: 76 }]}>
+            <View style={[styles.track, showValues && { height: peak ? 76 : 12 }]}>
               {showValues && day.floors > 0 && (
                 <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.digits, {
                   color: theme.brandText, fontSize: 16, marginBottom: 3,
