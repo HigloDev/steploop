@@ -9,7 +9,13 @@ import type { TrendPoint } from '../core/progress-trends'
 import { getWeekBarFill, isMotionRing, sport, typography, useTheme } from '../theme'
 
 /** The same seven actual days are used by Home and the exported weekly summary. */
-export function WeekBars({ days, inverted = false, compact = false }: { days: WeeklyAchievement['days']; inverted?: boolean; compact?: boolean }) {
+export function WeekBars({ days, inverted = false, compact = false, showValues = false, onSelectDay }: {
+  days: WeeklyAchievement['days']
+  inverted?: boolean
+  compact?: boolean
+  showValues?: boolean
+  onSelectDay?: (at: number) => void
+}) {
   const theme = useTheme()
   const motionRing = isMotionRing(theme)
   const maximum = Math.max(1, ...days.map(day => day.floors))
@@ -17,22 +23,28 @@ export function WeekBars({ days, inverted = false, compact = false }: { days: We
   const ink = inverted ? theme.heroMuted : theme.muted
   return (
     <View
-      style={styles.week}
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={`本周每天爬升层数：${days.map(day => `周${day.label} ${day.floors} 层`).join('，')}`}
+      style={[styles.week, onSelectDay && { gap: 0 }]}
+      accessible={!onSelectDay}
+      accessibilityRole={onSelectDay ? undefined : 'image'}
+      accessibilityLabel={onSelectDay ? undefined : `本周每天爬升层数：${days.map(day => `周${day.label} ${day.floors} 层`).join('，')}`}
     >
       {days.map(day => {
         const current = new Date(day.at).toDateString() === today
-        return (
-          <View key={day.at} style={styles.day} accessible={false}>
-            <View style={styles.track}>
+        const column = (
+          <>
+            <View style={[styles.track, showValues && { height: 76 }]}>
+              {showValues && day.floors > 0 && (
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.digits, {
+                  color: theme.brandText, fontSize: 16, marginBottom: 3,
+                }]}>{day.floors}</Text>
+              )}
               <View
                 style={[
                   styles.bar,
                   motionRing && styles.barMotionRing,
+                  showValues && { maxWidth: 22, borderRadius: 8 },
                   {
-                    height: day.floors ? 10 + (day.floors / maximum) * 46 : 2,
+                    height: !day.floors ? 2 : showValues ? Math.max(4, day.floors / maximum * 46) : 10 + (day.floors / maximum) * 46,
                     backgroundColor: day.floors
                       ? inverted
                         ? getWeekBarFill(theme, current)
@@ -59,8 +71,18 @@ export function WeekBars({ days, inverted = false, compact = false }: { days: We
                 </Text>
               </View>
             ) : null}
-          </View>
+          </>
         )
+        return onSelectDay ? (
+          <Pressable
+            key={day.at}
+            accessibilityRole="button"
+            accessibilityLabel={`${current ? '今天，' : ''}周${day.label}，爬升 ${day.floors} 层，查看当天记录`}
+            onPress={() => onSelectDay(day.at)}
+            style={({ pressed }) => [styles.day, { minWidth: 48, borderRadius: 10 },
+              pressed && { backgroundColor: theme.brandSoft }]}
+          >{column}</Pressable>
+        ) : <View key={day.at} style={styles.day} accessible={false}>{column}</View>
       })}
     </View>
   )

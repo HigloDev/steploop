@@ -60,6 +60,9 @@ function classifyCadence(steps: number, activeMs: number): StairPace | undefined
 export class FusionCalorieTracker {
   profile?: StairCalorieProfile
   private portions = new Map<number, StairCalorieSegment[]>()
+  // Portion labels are immutable once earned. Cadence is observed at full
+  // sensor rate, but only a duration change can extend or trim a portion.
+  private reconciledMs = new Map<number, number>()
   /** Restored rounds are durable evidence; never extend or relabel their old portions. */
   private restoredRounds = new Set<number>()
   private lastPaceByRound = new Map<number, StairCaloriePaceLabel>()
@@ -92,6 +95,7 @@ export class FusionCalorieTracker {
       : undefined
     for (const round of rounds) {
       if (this.restoredRounds.has(round.roundNumber)) continue
+      if (this.reconciledMs.get(round.roundNumber) === round.activeMs && round.activeMs !== undefined) continue
       const paceLabel = automatic
         ? this.lastPaceByRound.get(round.roundNumber) ?? generalPaceLabel()
         : undefined
@@ -99,12 +103,16 @@ export class FusionCalorieTracker {
         this.portions.get(round.roundNumber) ?? round.calorieSegments ?? [],
         round.activeMs, this.profile, round.roundNumber, 'stairs_up', 'climb_phase_assumption', paceLabel,
       ))
+      this.reconciledMs.set(round.roundNumber, round.activeMs)
     }
     const current = this.current(snapshot, rounds, false)
-    if (current) this.portions.set(current.roundNumber, recordStairCalorieDuration(
-      this.portions.get(current.roundNumber) ?? [], current.durationMs, this.profile, current.roundNumber,
-      'stairs_up', 'climb_phase_assumption', automatic ? currentLabel ?? generalPaceLabel() : undefined,
-    ))
+    if (current && this.reconciledMs.get(current.roundNumber) !== current.durationMs) {
+      this.portions.set(current.roundNumber, recordStairCalorieDuration(
+        this.portions.get(current.roundNumber) ?? [], current.durationMs, this.profile, current.roundNumber,
+        'stairs_up', 'climb_phase_assumption', automatic ? currentLabel ?? generalPaceLabel() : undefined,
+      ))
+      this.reconciledMs.set(current.roundNumber, current.durationMs)
+    }
   }
 
   setPace(pace: StairPace, snapshot: FusionSnapshot, rounds: FusionRoundResult[]): void {

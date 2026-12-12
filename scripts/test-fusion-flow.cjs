@@ -61,6 +61,7 @@ async function sessionHarness(options = {}) {
     constructor(settings) { state.recording = settings }
     async start() { state.starts++ }
     async stop() {}
+    getStartedAt() { return 100000 }
   }
   const buildings = {
     loadFusionCheckpoint: async () => state.checkpoint,
@@ -80,11 +81,11 @@ async function sessionHarness(options = {}) {
   const exports = loadSource('src/hooks/useFusionWorkout.ts', {
     react: runtime.react,
     'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
-    'expo-keep-awake': { activateKeepAwakeAsync: async () => {}, deactivateKeepAwake() {} },
+    'expo-keep-awake': { activateKeepAwakeAsync: async () => {}, deactivateKeepAwake: options.releaseScreen ?? (() => {}) },
     '../services/building-storage': buildings,
     '../services/background-training': { isBackgroundTrainingSupported: () => false },
-    '../services/preferences': { getPreferences: async () => ({ bodyWeightKg: 65, ...options.preferences }), triggerHaptic: async () => {}, triggerHapticPattern: async pattern => { state.feedback.push(pattern) } },
-    '../services/sensor': { SensorRecorder: Recorder, sensorStartErrorMessage: e => e.message },
+    '../services/preferences': { getPreferences: async () => options.cachedPreferences ?? ({ bodyWeightKg: 65, ...options.preferences }), triggerHaptic: async () => {}, triggerHapticPattern: async pattern => { state.feedback.push(pattern) } },
+    '../services/sensor': { SensorRecorder: Recorder, sensorStartErrorMessage: () => '传感器启动失败' },
     '../services/voice-feedback': { createWorkoutVoiceService: () => ({ observe() {}, finish: async () => {}, dispose: async () => {} }) },
     '../services/workout-voice-settings': { workoutVoiceSettings: () => ({}) },
     '../services/workout-storage': { saveWorkout: async workout => {
@@ -101,7 +102,7 @@ async function sessionHarness(options = {}) {
   let api
   const render = () => api = runtime.render(() => exports.useFusionWorkout(options.params ?? {}))
   const settle = async () => { await new Promise(resolve => setImmediate(resolve)); return render() }
-  render(); await settle(); interval?.(); render()
+  render(); await settle(); state.beforeFirstTick = api; interval?.(); render()
   return { state, get api() { return api }, render, settle, advance(ms) { now += ms }, tick() { interval?.(); render() }, mark() { now += 3000; api.markFloor(); render() },
     motion(ms = 6000, motionOptions = {}) {
       const deliveryLagMs = motionOptions.deliveryLagMs ?? 0
@@ -127,6 +128,64 @@ async function sessionHarness(options = {}) {
     },
   }
 }
+
+test('coach weight stays local and live metrics appear before the first 500 ms tick', async () => {
+  const cachedPreferences = Object.freeze({ bodyWeightKg: 65 })
+  const h = await sessionHarness({ cachedPreferences, params: { coach: { planId: 'a' }, coachBodyWeightKg: 78 } })
+  assert.equal(h.state.beforeFirstTick.status, 'running')
+  assert.equal(h.state.beforeFirstTick.snapshot.phase, 'calibrating')
+  assert.equal(h.api.calorieProfile.bodyWeightKg, 78)
+  assert.equal(cachedPreferences.bodyWeightKg, 65)
+})
+
+test('missing recovery or template does not start a blank workout or blame sensors', async () => {
+  for (const [params, reason] of [[{ resume: true }, /恢复点/], [{ templateId: 'missing' }, /楼栋模板/]]) {
+    const h = await sessionHarness({ params })
+    assert.equal(h.api.status, 'error')
+    assert.match(h.api.error, reason)
+    assert.equal(h.state.starts, 0)
+    assert.equal(h.state.checkpoint, null)
+  }
+})
+
+test('session cleanup waits for an asynchronous screen-awake release', async () => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const h = await sessionHarness({ releaseScreen: () => gate })
+  const closing = h.api.discard()
+  await h.settle()
+  assert.equal(h.api.status, 'finishing')
+  release()
+  await closing
+  assert.equal(h.render().status, 'done')
+})
+
+test('resumed rounds stay fresh after a same-length gap correction and another climb', async () => {
+  const original = await sessionHarness()
+  original.motion(18000)
+  original.mark(); original.mark()
+  original.api.markTop(); original.api.nextRound()
+  await original.settle()
+  const checkpoint = structuredClone(original.state.checkpoint)
+  const h = await sessionHarness({ checkpoint, params: { resume: true } })
+  h.advance(30000)
+  h.state.recording.onGap({ startMs: 25000, endMs: 30000, reason: 'native_journal_loss' })
+  await h.settle()
+  assert.equal(h.api.rounds.length, 1)
+  assert.equal(h.api.rounds[0].estimated, true)
+  assert.equal(h.api.rounds[0].interruptions.at(-1).endMs, 130000)
+  assert.deepEqual(h.api.rounds[0].calorieSegments, checkpoint.rounds[0].calorieSegments)
+  assert.deepEqual(h.state.checkpoint.rounds, h.api.rounds)
+  h.motion(48000)
+  h.api.nextRound()
+  await h.settle()
+  h.tick()
+  assert.equal(h.api.rounds.length, 2)
+  assert.ok(h.api.rounds[1].activeMs > 0)
+  assert.deepEqual(h.api.calorieEstimate.segments, h.api.rounds.flatMap(r => r.calorieSegments))
+  const saved = h.state.workouts.get(await h.api.finish())
+  assert.deepEqual(saved.rounds.map(r => r.calorieSegments), h.api.rounds.map(r => r.calorieSegments))
+})
 
 test('a marked floor vibrates immediately once; repeated timer snapshots do not repeat it', async () => {
   const h = await sessionHarness()

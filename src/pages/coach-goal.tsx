@@ -108,9 +108,9 @@ export default function CoachGoal({ navigation, route }: RootStackScreen<'CoachG
           <NativeChoice value={values.goalMode} options={[{ value: 'lose', label: '逐步减重' }, { value: 'maintain', label: '维持体重' }]} disabled={busy} onChange={goalMode => update({ goalMode })} />
         )}
         {existing ? <CoachText size="small">起始体重 {existing.initialWeightKg} 公斤 · 当前称重请到“体重记录”更新。</CoachText> :
-          <Field label="当前体重（公斤）" value={values.weight} onChangeText={weight => update({ weight })} keyboardType="decimal-pad" placeholder="例如 80.0，以实际称重为准" />}
-        <Field label="身高（厘米）" value={values.height} onChangeText={height => update({ height })} keyboardType="decimal-pad" placeholder="例如 175" />
-        {!maintaining && values.goalMode === 'lose' ? <Field label="阶段目标体重（公斤）" value={values.target} onChangeText={target => update({ target })} keyboardType="decimal-pad" placeholder="例如 76.0" /> :
+          <Field label="当前体重（公斤）" editable={!busy} value={values.weight} onChangeText={weight => update({ weight })} keyboardType="decimal-pad" placeholder="例如 80.0，以实际称重为准" />}
+        <Field label="身高（厘米）" editable={!busy} value={values.height} onChangeText={height => update({ height })} keyboardType="decimal-pad" placeholder="例如 175" />
+        {!maintaining && values.goalMode === 'lose' ? <Field label="阶段目标体重（公斤）" editable={!busy} value={values.target} onChangeText={target => update({ target })} keyboardType="decimal-pad" placeholder="例如 76.0" /> :
           <CoachText size="small" tone="muted">{maintaining ? '继续记录真实体重变化，按当前节奏练习。' : '以起始体重附近为维持参考，继续记录真实变化。'}</CoachText>}
         <CoachText size="small" tone="muted">只记录真实体重，不从运动消耗推算减掉的脂肪。体重目标需结合个人健康情况。</CoachText>
       </CoachSection> : null}

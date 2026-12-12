@@ -1,10 +1,15 @@
 import { getFloorTransitionCount, getRoundAchievementCount } from './floors'
-import { isEligiblePersonalBestWorkout, isEligibleTrendWorkout, startOfLocalWeek } from './progress-trends'
+import {
+  isEligiblePersonalBestWorkout,
+  isEligibleTrendWorkout,
+  localWeekRange,
+  shiftLocalWeek,
+  startOfLocalWeek,
+} from './progress-trends'
 import {
   ClimbWorkout,
   TrainingPersonalBest,
   TrainingProgress,
-  WorkoutRound,
 } from './types'
 
 // 周起点与普通训练累计判定由 progress-trends 提供（D09 + PRD 新口径），
@@ -12,37 +17,40 @@ import {
 // 这里转出 `startOfLocalWeek`，既有调用方与导出签名保持不变。
 export { startOfLocalWeek }
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000
-
-/**
- * 单轮楼层口径：优先使用轮次自身记录值（训练保存时的口径），
- * 缺失或为 0 时回落到起止楼层派生，保证旧记录（无 corrections 字段）同样可读。
- */
-/** 周累计与记录/结算页同一楼层口径（爬升段数），不再优先信任旧记录里缓存的 floorsCompleted。 */
-function roundFloors(round: WorkoutRound): number {
-  return getRoundAchievementCount(round)
+/** 记录首页只显示本周训练次数，不必为它重算全部历史的个人最佳与连续周数。 */
+export function countWeeklyWorkouts(workouts: ClimbWorkout[], now = Date.now()): number {
+  const { weekStart, weekEnd } = localWeekRange(now)
+  let count = 0
+  for (const workout of workouts) {
+    if (workout?.startedAt >= weekStart && workout.startedAt <= weekEnd && isEligibleTrendWorkout(workout)) count++
+  }
+  return count
 }
 
 /**
  * 由轮次派生训练口径的总量。周累计不再直接信任 workout 上缓存的旧值：
  * 人工修正只改轮次，缓存值会过期，导致周累计与详情（calculateWorkoutSummary）不一致。
  */
-function workoutTotals(workout: ClimbWorkout): {
+export function workoutTotals(workout: ClimbWorkout): {
   floors: number
   ascentM: number
   activeDurationMs: number
 } {
-  return workout.rounds.reduce(
-    (totals, round) => ({
-      floors: totals.floors + (round.floorConfirmation === 'pending' ? 0 : workout.floorCounting === 'transitions'
-        ? getFloorTransitionCount(round.startFloor, round.finalFloor) : roundFloors(round)),
-      ascentM: totals.ascentM + (round.floorConfirmation === 'pending' ? 0 : workout.floorCounting === 'transitions'
-        ? Number.isFinite(round.ascentM) ? Math.max(0, round.ascentM) : 0 : round.ascentM),
-      activeDurationMs: totals.activeDurationMs + (workout.floorCounting === 'transitions'
-        ? Number.isFinite(round.durationMs) ? Math.max(0, round.durationMs) : 0 : round.durationMs),
-    }),
-    { floors: 0, ascentM: 0, activeDurationMs: 0 },
-  )
+  let floors = 0, ascentM = 0, activeDurationMs = 0
+  const transitions = workout.floorCounting === 'transitions'
+  for (const round of workout.rounds) {
+    activeDurationMs += transitions
+      ? Number.isFinite(round.durationMs) ? Math.max(0, round.durationMs) : 0
+      : round.durationMs
+    if (round.floorConfirmation === 'pending') continue
+    floors += transitions
+      ? getFloorTransitionCount(round.startFloor, round.finalFloor)
+      : getRoundAchievementCount(round)
+    ascentM += transitions
+      ? Number.isFinite(round.ascentM) ? Math.max(0, round.ascentM) : 0
+      : round.ascentM
+  }
+  return { floors, ascentM, activeDurationMs }
 }
 
 /** Personal best remains strict; ordinary cumulative progress has a separate eligibility rule. */
@@ -54,45 +62,46 @@ export function deriveTrainingProgress(
   workouts: ClimbWorkout[],
   now = Date.now(),
 ): TrainingProgress {
-  const weekStart = startOfLocalWeek(now)
-  const weekEnd = weekStart + WEEK_MS - 1
-  const ordinary = workouts.filter(isEligibleTrendWorkout)
-  const eligible = workouts.filter(isPersonalBestEligible)
-  const current = ordinary.filter(
-    (workout) => workout.startedAt >= weekStart && workout.startedAt <= weekEnd,
-  )
-  const activeWeeks = new Set(
-    ordinary.map((workout) => startOfLocalWeek(workout.startedAt)),
-  )
-  let consecutiveWeeks = 0
-  for (let cursor = weekStart; activeWeeks.has(cursor); cursor -= WEEK_MS) {
-    consecutiveWeeks += 1
-  }
-  const personalBests: Record<string, TrainingPersonalBest> = {}
-  eligible.forEach((workout) => {
-    const previous = personalBests[workout.templateId]
+  const { weekStart, weekEnd } = localWeekRange(now)
+  const activeWeeks = new Set<number>()
+  const bestByRoute = new Map<string, TrainingPersonalBest>()
+  let validWorkouts = 0, floors = 0, ascentM = 0
+  for (const workout of workouts) {
+    if (!isEligibleTrendWorkout(workout)) continue
+    activeWeeks.add(startOfLocalWeek(workout.startedAt))
+    const current = workout.startedAt >= weekStart && workout.startedAt <= weekEnd
+    const eligible = typeof workout.templateId === 'string' && !!workout.templateId && isPersonalBestEligible(workout)
+    if (!current && !eligible) continue
     const totals = workoutTotals(workout)
-    if (previous && previous.durationMs <= totals.activeDurationMs) return
-    personalBests[workout.templateId] = {
+    if (current) {
+      validWorkouts++
+      floors += totals.floors
+      ascentM += totals.ascentM
+    }
+    if (!eligible) continue
+    const previous = bestByRoute.get(workout.templateId)
+    if (previous && previous.durationMs <= totals.activeDurationMs) continue
+    bestByRoute.set(workout.templateId, {
       routeId: workout.templateId,
       workoutId: workout.id,
       durationMs: totals.activeDurationMs,
       floors: totals.floors,
       ascentM: totals.ascentM,
       achievedAt: workout.endedAt ?? workout.updatedAt,
-    }
-  })
+    })
+  }
+  let consecutiveWeeks = 0
+  for (let cursor = weekStart; Number.isFinite(cursor) && activeWeeks.has(cursor); cursor = shiftLocalWeek(cursor, -1)) {
+    consecutiveWeeks++
+  }
   return {
     weekStart,
     weekEnd,
-    validWorkouts: current.length,
-    floors: current.reduce((sum, workout) => sum + workoutTotals(workout).floors, 0),
-    ascentM: current.reduce(
-      (sum, workout) => sum + workoutTotals(workout).ascentM,
-      0,
-    ),
+    validWorkouts,
+    floors,
+    ascentM,
     consecutiveWeeks,
-    personalBests,
+    personalBests: Object.fromEntries(bestByRoute),
   }
 }
 

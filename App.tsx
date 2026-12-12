@@ -18,27 +18,10 @@ import { AppErrorBoundary } from './src/components/app-error-boundary'
 import { RootStackParamList } from './src/navigation/types'
 import { isPrivacyAgreed } from './src/services/privacy'
 import { hasSeenOnboarding } from './src/services/onboarding'
-import MainTabs from './src/navigation/MainTabs'
 import { useTheme, useWorkoutPalette } from './src/theme'
 import { useReduceMotion } from './src/components/ui'
 import { useAppearance } from './src/appearance'
 import { hydrateAppearance } from './src/services/appearance'
-import LocationPicker from './src/pages/LocationPicker'
-
-import ResultScreen from './src/pages/Result'
-import PrivacyScreen from './src/pages/Privacy'
-import OnboardingScreen from './src/pages/Onboarding'
-import WorkoutScreen from './src/pages/Workout'
-import SummaryScreen from './src/pages/Summary'
-import ShareStudioScreen from './src/pages/ShareStudio'
-import WeeklyShareScreen from './src/pages/WeeklyShare'
-import DiagnosticCaptureScreen from './src/pages/DiagnosticCapture'
-
-import CoachCourse from './src/pages/coach-course'
-import CoachGoal from './src/pages/coach-goal'
-import CoachSession from './src/pages/coach-session'
-import CoachRecords from './src/pages/coach-records'
-import CoachReview from './src/pages/coach-review'
 
 const Stack = createNativeStackNavigator<RootStackParamList>()
 
@@ -136,28 +119,28 @@ function AppContent() {
             animationDuration: theme.motion.base,
           }}
         >
-          <Stack.Screen name="Privacy" component={PrivacyScreen} />
-          <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-          <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen name="LocationPicker" component={LocationPicker} />
+          <Stack.Screen name="Privacy" getComponent={() => require('./src/pages/Privacy').default} />
+          <Stack.Screen name="Onboarding" getComponent={() => require('./src/pages/Onboarding').default} />
+          <Stack.Screen name="Main" getComponent={() => require('./src/navigation/MainTabs').default} />
+          <Stack.Screen name="LocationPicker" getComponent={() => require('./src/pages/LocationPicker').default} />
           <Stack.Screen
             name="ClimbWorkout"
-            component={WorkoutScreen}
+            getComponent={() => require('./src/pages/Workout').default}
             options={{
               gestureEnabled: false,
               contentStyle: { backgroundColor: workoutPalette.bg },
             }}
           />
-          <Stack.Screen name="CoachCourse" component={CoachCourse} />
-          <Stack.Screen name="CoachGoal" component={CoachGoal} />
-          <Stack.Screen name="CoachSession" component={CoachSession} />
-          <Stack.Screen name="CoachRecords" component={CoachRecords} />
-          <Stack.Screen name="CoachReview" component={CoachReview} />
-          <Stack.Screen name="WorkoutResult" component={SummaryScreen} />
-          <Stack.Screen name="ShareStudio" component={ShareStudioScreen} />
-          <Stack.Screen name="WeeklyShare" component={WeeklyShareScreen} />
-          <Stack.Screen name="Result" component={ResultScreen} />
-          <Stack.Screen name="DiagnosticCapture" component={DiagnosticCaptureScreen} />
+          <Stack.Screen name="CoachCourse" getComponent={() => require('./src/pages/coach-course').default} />
+          <Stack.Screen name="CoachGoal" getComponent={() => require('./src/pages/coach-goal').default} />
+          <Stack.Screen name="CoachSession" getComponent={() => require('./src/pages/coach-session').default} />
+          <Stack.Screen name="CoachRecords" getComponent={() => require('./src/pages/coach-records').default} />
+          <Stack.Screen name="CoachReview" getComponent={() => require('./src/pages/coach-review').default} />
+          <Stack.Screen name="WorkoutResult" getComponent={() => require('./src/pages/Summary').default} />
+          <Stack.Screen name="ShareStudio" getComponent={() => require('./src/pages/ShareStudio').default} />
+          <Stack.Screen name="WeeklyShare" getComponent={() => require('./src/pages/WeeklyShare').default} />
+          <Stack.Screen name="Result" getComponent={() => require('./src/pages/Result').default} />
+          <Stack.Screen name="DiagnosticCapture" getComponent={() => require('./src/pages/DiagnosticCapture').default} />
         </Stack.Navigator>
       </NavigationContainer>
       </View>

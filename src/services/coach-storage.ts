@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
   CoachEnrollment, CoachReview, CoachState, CoachEffort, CoachWeighIn,
   activeEnrollment, addDays, buildSessions, emptyCoachState, localDate, parseCoachState,
-  sessionProgress, validateEnrollment, weeklySummary, weightGoalReached, workoutRecord, isDateKey,
+  indexSessionProgress, sessionProgress, validateEnrollment, weeklySummary, weightGoalReached, workoutRecord, isDateKey,
 } from '../core/coach'
 import type { ClimbWorkout } from '../core/types'
 import { runSerial } from './storage-journal'
@@ -59,8 +59,9 @@ export async function saveEnrollment(enrollment: CoachEnrollment, now: number): 
     const index = s.enrollments.findIndex(e => e.id === next.id)
     if (index < 0) s.enrollments.push(next); else s.enrollments[index] = next
     // Preserve all past and attempted sessions, including their original prescription.
+    const progress = indexSessionProgress(s)
     const retained = s.sessions.filter(v => v.enrollmentId !== next.id || v.date < today ||
-      sessionProgress(s, v).minutes > 0 || v.skipped)
+      progress(v).minutes > 0 || v.skipped)
     const retainedIds = new Set(retained.map(v => v.id))
     s.sessions = [...retained, ...buildSessions(next).filter(v => !retainedIds.has(v.id) && (!previous || v.date >= today))]
     if (!previous && next.courseId === 'weight') {
@@ -101,10 +102,16 @@ export async function syncCoachWorkouts(workouts: ClimbWorkout[]): Promise<Coach
   if (!records.length) return getCoachState()
   return mutate(s => {
     let changed = false
+    const enrollmentIds = new Set(s.enrollments.map(e => e.id))
+    const positions = new Map(s.workouts.map((v, i) => [v.id, i]))
     for (const w of records) {
-      if (!s.enrollments.some(e => e.id === w.enrollmentId)) continue
-      const index = s.workouts.findIndex(v => v.id === w.id)
-      if (index < 0) { s.workouts.push(w); changed = true }
+      if (!enrollmentIds.has(w.enrollmentId)) continue
+      const index = positions.get(w.id)
+      if (index === undefined) {
+        positions.set(w.id, s.workouts.length)
+        s.workouts.push(w)
+        changed = true
+      }
       else {
         const previous = s.workouts[index]
         if (previous.endedAt !== w.endedAt || previous.minutes !== w.minutes || previous.floors !== w.floors) {
@@ -147,7 +154,8 @@ export async function saveCoachReview(review: CoachReview): Promise<CoachState> 
     }
     const e = s.enrollments.find(v => v.id === review.enrollmentId)
     if (!e || (e.status !== 'active' && e.status !== 'maintaining')) throw new Error('课程已暂停或结束，请返回教练页刷新。')
-    const summary = weeklySummary(s, e, review.reviewedOn)
+    const progress = indexSessionProgress(s)
+    const summary = weeklySummary(s, e, review.reviewedOn, progress)
     if (review.adjustment === 'increase' && (!summary.canIncrease || review.effort !== 'comfortable')) {
       throw new Error('先完成本周课程并记录舒适的训练感受，再考虑增加。')
     }
@@ -158,7 +166,7 @@ export async function saveCoachReview(review: CoachReview): Promise<CoachState> 
       ...(summary.weightChangeKg !== undefined ? { weightChangeKg: summary.weightChangeKg } : {}) } })
     const factor = review.adjustment === 'easier' ? 0.8 : review.adjustment === 'increase' ? 1.1 : 1
     for (const session of s.sessions) {
-      if (session.enrollmentId === e.id && session.date > review.reviewedOn && !session.skipped && sessionProgress(s, session).minutes === 0) {
+      if (session.enrollmentId === e.id && session.date > review.reviewedOn && !session.skipped && progress(session).minutes === 0) {
         session.targetMinutes = Math.max(2, Math.min(20, Math.round(session.targetMinutes * factor * 10) / 10))
       }
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { RootStackScreen } from '../navigation/types'
 import { Button, Field } from '../components/ui'
@@ -8,25 +8,17 @@ import { CoachMessage, CoachPage, CoachSection, CoachText, WeightTrend, displayD
 import { activeEnrollment, addDays, courseById, decimalNumber, isDateKey, latestWeight, localDate } from '../core/coach'
 import { deleteWeighIn, saveWeighIn } from '../services/coach-storage'
 import { didPreferencesWriteFail, savePreferences } from '../services/preferences'
-import { listWorkouts } from '../services/workout-storage'
 import { sport, typography, useTheme } from '../theme'
 import { getGlassSurfaceStyle } from '../components/glass-material'
 
 export default function CoachRecords({ navigation, route }: RootStackScreen<'CoachRecords'>) {
-  const t = useTheme(), data = useCoachData(navigation), today = todayKey()
+  const t = useTheme(), data = useCoachData(navigation, 'records'), today = todayKey()
   const [tab, setTab] = useState<'weight' | 'workouts' | 'reviews'>(route.params?.tab ?? 'weight')
   const [date, setDate] = useState(today), [weight, setWeight] = useState(''), [count, setCount] = useState(20)
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), lock = useRef(false)
   const [formError, setFormError] = useState('')
   const scrollRef = useRef<ScrollView>(null)
   const formY = useRef(0)
-  const [available, setAvailable] = useState(new Set<string>())
-  useEffect(() => {
-    let live = true
-    const load = () => { void listWorkouts().then(rows => { if (live) setAvailable(new Set(rows.map(w => w.id))) }).catch(() => undefined) }
-    load(); const unsubscribe = navigation.addListener('focus', load)
-    return () => { live = false; unsubscribe() }
-  }, [navigation])
   const syncPreference = async (state: NonNullable<typeof data.state>) => {
     const current = latestWeight(state, todayKey())
     if (!current) return
@@ -36,7 +28,12 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
   const shiftDate = (days: number) => {
     const base = isDateKey(date) ? date : today
     const next = addDays(base, days)
-    if (next <= today) setDate(next)
+    if (next <= today) changeDate(next)
+  }
+  const changeDate = (next: string) => {
+    setDate(next)
+    setMessage('')
+    setFormError('')
   }
   const save = async () => {
     if (lock.current) return
@@ -59,9 +56,11 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
     finally { lock.current = false; setBusy(false) }
   }
   const s = data.state, e = s ? activeEnrollment(s) : undefined
-  const weights = s ? [...s.weighIns].sort((a, b) => b.date.localeCompare(a.date)) : []
-  const workouts = s ? [...s.workouts].sort((a, b) => b.endedAt - a.endedAt) : []
-  const reviews = s ? [...s.reviews].sort((a, b) => b.createdAt - a.createdAt) : []
+  const weights = useMemo(() => s && tab === 'weight' ? [...s.weighIns].sort((a, b) => b.date.localeCompare(a.date)) : [], [s, tab])
+  const workouts = useMemo(() => s && tab === 'workouts' ? [...s.workouts].sort((a, b) => b.endedAt - a.endedAt) : [], [s, tab])
+  const reviews = useMemo(() => s && tab === 'reviews' ? [...s.reviews].sort((a, b) => b.createdAt - a.createdAt) : [], [s, tab])
+  const enrollmentById = useMemo(() => new Map(s?.enrollments.map(v => [v.id, v])), [s])
+  const hasReading = useMemo(() => weights.some(w => w.date === date), [weights, date])
   const length = tab === 'weight' ? weights.length : tab === 'workouts' ? workouts.length : reviews.length
   const yesterday = addDays(today, -1)
   const visibleWeights = weights.slice(0, count)
@@ -69,7 +68,7 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
   const visibleReviews = reviews.slice(0, count)
 
   return <CoachPage title="体重与课程记录" scrollRef={scrollRef}>
-    <NativeChoice value={tab} disabled={busy} onChange={value => { setTab(value); setCount(20); setMessage(''); setFormError('') }} options={[
+    <NativeChoice accessibilityLabel="记录类型" value={tab} disabled={busy} onChange={value => { setTab(value); setCount(20); setMessage(''); setFormError('') }} options={[
       { value: 'weight', label: '体重' }, { value: 'workouts', label: '训练' }, { value: 'reviews', label: '复盘' },
     ]} />
     <CoachMessage error={data.error} loading={data.loading && !s} retry={() => void data.refresh()} />
@@ -96,14 +95,15 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
           <View style={{ flexDirection: 'row', gap: 6 }}>
             {[
               { label: '前一天', onPress: () => shiftDate(-1), active: false, disabled: busy },
-              { label: '昨天', onPress: () => setDate(yesterday), active: date === yesterday, disabled: busy },
-              { label: '今天', onPress: () => setDate(today), active: date === today, disabled: busy },
+              { label: '昨天', onPress: () => changeDate(yesterday), active: date === yesterday, disabled: busy },
+              { label: '今天', onPress: () => changeDate(today), active: date === today, disabled: busy },
               { label: '后一天', onPress: () => shiftDate(1), active: false, disabled: busy || date >= today },
             ].map(item => (
               <Pressable
                 key={item.label}
                 accessibilityRole="button"
                 accessibilityLabel={item.label}
+                accessibilityState={{ selected: item.active, disabled: item.disabled }}
                 disabled={item.disabled}
                 onPress={item.onPress}
                 style={({ pressed }) => ({
@@ -124,11 +124,11 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
               </Pressable>
             ))}
           </View>
-          <Field label="称重日期（年-月-日）" value={date} onChangeText={value => { setDate(value); setFormError('') }} editable={!busy} placeholder="例如 2026-10-27" />
-          <Field label="体重（公斤，精确到0.1）" value={weight} onChangeText={value => { setWeight(value); setFormError('') }} editable={!busy} keyboardType="decimal-pad" placeholder="例如 79.8" />
-          <CoachText size="caption" tone="muted">{weights.some(w => w.date === date) ? '这一天已有记录，保存会更新这一天的体重。' : '一天保留一条记录。尽量在相近时间和条件下称重，至少每周一次。'}</CoachText>
+          <Field label="称重日期（年-月-日）" value={date} onChangeText={changeDate} editable={!busy} placeholder="例如 2026-10-27" />
+          <Field label="体重（公斤，精确到0.1）" value={weight} onChangeText={value => { setWeight(value); setFormError(''); setMessage('') }} editable={!busy} keyboardType="decimal-pad" placeholder="例如 79.8" />
+          <CoachText size="caption" tone="muted">{hasReading ? '这一天已有记录，保存会更新这一天的体重。' : '一天保留一条记录。尽量在相近时间和条件下称重，至少每周一次。'}</CoachText>
           {formError ? <CoachText size="small" tone="error" accessibilityRole="alert">{formError}</CoachText> : null}
-          <Button title={weights.some(w => w.date === date) ? '更新这天的体重' : '保存称重'} disabled={busy} loading={busy} onPress={() => void save()} />
+          <Button title={hasReading ? '更新这天的体重' : '保存称重'} disabled={busy} loading={busy} onPress={() => void save()} />
           {message ? <CoachText size="small" tone="good" accessibilityLiveRegion="polite">{message}</CoachText> : null}
         </CoachSection>
         </View>
@@ -187,8 +187,8 @@ export default function CoachRecords({ navigation, route }: RootStackScreen<'Coa
         <CoachSection card title="课程训练" meta={`${workouts.length} 次`}>
           {!workouts.length ? <CoachText size="small" tone="muted">从课程页开始并保存训练后，会自动显示在这里。提前结束的部分也会保留。</CoachText> : null}
           {visibleWorkouts.map((w, idx) => {
-            const enrollment = s.enrollments.find(v => v.id === w.enrollmentId)
-            const canOpen = available.has(w.id)
+            const enrollment = enrollmentById.get(w.enrollmentId)
+            const canOpen = data.workoutIds.has(w.id)
             const rowStyle = {
               flexDirection: 'row' as const,
               alignItems: 'center' as const,

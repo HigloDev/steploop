@@ -140,6 +140,19 @@ export function startOfLocalWeek(atMs: number): number {
   return date.getTime()
 }
 
+/** 日历周可能跨夏令时切换，不一定正好有 168 小时。 */
+export function shiftLocalWeek(weekStart: number, direction: 1 | -1): number {
+  const date = new Date(weekStart)
+  date.setDate(date.getDate() + direction * 7)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+export function localWeekRange(atMs: number): { weekStart: number; weekEnd: number } {
+  const weekStart = startOfLocalWeek(atMs)
+  return { weekStart, weekEnd: shiftLocalWeek(weekStart, 1) - 1 }
+}
+
 /** 结构最小有效判定：非数组对象 + 非空字符串 id + rounds 是数组。 */
 function isRecordShaped(value: unknown): value is ClimbWorkout {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -194,10 +207,9 @@ export function hasCorrectionChain(workout: ClimbWorkout): boolean {
 function isStructurallyHealthy(workout: ClimbWorkout): boolean {
   if (!isRecordShaped(workout)) return false
   const rounds = roundsOf(workout)
-  const completeRounds = rounds.filter((round) => round?.complete === true)
   return (
     workout.status === 'completed' &&
-    completeRounds.length > 0 &&
+    rounds.some((round) => round?.complete === true) &&
     rounds.every((round) => !!round && !hasInterruption(round) && roundConfidence(round) >= 0.8)
   )
 }
@@ -338,8 +350,8 @@ interface Zone {
 /** 运行机器本地时区（与 `startOfLocalWeek` 同一口径，用本地日历字段，DST 由 Date 处理）。 */
 function localZone(): Zone {
   const startOf = (bucket: TrendBucket, atMs: number): number => {
-    const date = new Date(atMs)
     if (bucket === 'week') return startOfLocalWeek(atMs)
+    const date = new Date(atMs)
     if (bucket === 'month') {
       date.setDate(1)
       date.setHours(0, 0, 0, 0)
@@ -350,9 +362,9 @@ function localZone(): Zone {
     return date.getTime()
   }
   const shift = (bucket: TrendBucket, bucketStart: number, direction: 1 | -1): number => {
+    if (bucket === 'week') return shiftLocalWeek(bucketStart, direction)
     const date = new Date(bucketStart)
-    if (bucket === 'week') date.setDate(date.getDate() + 7 * direction)
-    else if (bucket === 'month') date.setMonth(date.getMonth() + direction, 1)
+    if (bucket === 'month') date.setMonth(date.getMonth() + direction, 1)
     else date.setMonth(date.getMonth() + 3 * direction, 1)
     date.setHours(0, 0, 0, 0)
     return date.getTime()
@@ -604,6 +616,8 @@ export function computeRoutePersonalBests(
   shaped.forEach((entry, index) => {
     if (survivorIndex[index] !== index) return
     const workout = entry.workout
+    // 缺少路线标识的旧明细仍计入趋势，不能参与同路线排名。
+    if (typeof workout.templateId !== 'string' || !workout.templateId) return
     const eligible = isEligiblePersonalBestWorkout(workout)
     const corrected = hasCorrectionChain(workout)
     if (!eligible && !(allowCorrected && corrected && isStructurallyHealthy(workout))) {
@@ -662,8 +676,7 @@ export function computeWeekGoal(
   goal: { targetWorkouts?: number; targetFloors?: number; targetAscentM?: number },
   now = Date.now(),
 ): WeekGoalProgress {
-  const weekStart = startOfLocalWeek(now)
-  const weekEnd = weekStart + WEEK_MS - 1
+  const { weekStart, weekEnd } = localWeekRange(now)
   const { shaped } = collectShaped(workouts)
   const { survivorIndex } = resolveDuplicates(shaped)
 
@@ -735,7 +748,7 @@ export function describeArchiveNotice(
   const retainedWorkoutCount = nonNegativeInt(summary.retainedWorkoutCount)
   const text =
     summary.aggregatesIncludeTrimmed === true
-      ? `更早的 ${trimmedTotal} 条记录已归档为统计：明细已裁剪，但次数/楼层/爬升/时长/按天分桶仍计入长期累计；当前保留明细 ${retainedWorkoutCount} 条。`
-      : `更早的 ${trimmedTotal} 条记录已归档为统计：明细已裁剪，长期累计尚未确认覆盖全部归档记录（统计口径可能偏小）；当前保留明细 ${retainedWorkoutCount} 条。`
+      ? `更早的 ${trimmedTotal} 条记录已归档，统计仍保留。本页仅统计现有明细，其中训练 ${retainedWorkoutCount} 条。`
+      : `更早的 ${trimmedTotal} 条记录已归档，长期统计尚未确认覆盖全部归档记录。本页仅统计现有明细，其中训练 ${retainedWorkoutCount} 条。`
   return { text, trimmedTotal, retainedWorkoutCount }
 }

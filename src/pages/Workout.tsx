@@ -276,7 +276,7 @@ export function WorkoutContent({
     )
   }
 
-  if (status === 'starting' || !snapshot) {
+  if (status === 'starting' || status === 'error' || !snapshot) {
     if (status === 'error') {
       return (
         <View style={[styles.root, styles.center, { paddingTop: insets.top }]}>

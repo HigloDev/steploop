@@ -48,6 +48,11 @@ import { isBackgroundTrainingSupported } from '../services/background-training'
 
 const APP_VERSION = appConfig.expo.version
 const UNDO_PAGE_SIZE = 5
+const parseWeight = (draft: string) => {
+  const value = draft.trim().replace(',', '.')
+  return /^\d{2,3}(\.\d)?$/.test(value) ? Number(value) : NaN
+}
+const stepWeight = (value: number, delta: number) => Math.min(250, Math.max(30, Math.round((value + delta) * 10) / 10))
 const snapshotTime = (savedAt: number) => new Date(savedAt).toLocaleString('zh-CN', { hour12: false })
 
 function SettingsGroup({
@@ -78,7 +83,7 @@ function SettingsGroup({
   )
 }
 
-export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>) {
+export default function SettingsScreen({ navigation, tabScrollRef }: MainTabScreen<'Profile'> & { tabScrollRef?: React.Ref<ScrollView> }) {
   const theme = useTheme()
   const styles = useThemeStyles(makeStyles)
   const appearance = useAppearance()
@@ -110,6 +115,10 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
   const [weightError, setWeightError] = useState('')
   const [weightSaving, setWeightSaving] = useState(false)
   const weightSavingRef = useRef(false)
+  const prefsVersion = useRef(0)
+  const pendingPrefs = useRef(Promise.resolve(true))
+  const weightRef = useRef(65)
+  const displayedWeight = prefs ? Math.round((prefs.bodyWeightKg ?? 65) * 10) / 10 : undefined
 
   const refreshRecovery = async (duringOperation = false) => {
     if (dataOperationRef.current && !duringOperation) return
@@ -141,7 +150,14 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
     mountedRef.current = true
     let mounted = true
     const loadPreferences = () => {
-      getPreferences().then(value => { if (mounted) setPrefs(value) }).catch(() => undefined)
+      const request = ++prefsVersion.current
+      void pendingPrefs.current.then(() => getPreferences()).then(value => {
+        if (!mounted || request !== prefsVersion.current) return
+        weightRef.current = value.bodyWeightKg ?? 65
+        setPrefs(value)
+      }).catch(() => {
+        if (mounted && request === prefsVersion.current) setPrefsWriteError('设置读取失败，请重新进入设置页。')
+      })
       void refreshRecovery()
     }
     loadPreferences()
@@ -154,16 +170,23 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
     }
   }, [navigation])
 
-  const update = async (patch: Partial<Prefs>) => {
-    const next = await savePreferences(patch)
-    setPrefs(next)
-    if (didPreferencesWriteFail()) {
-      setPrefsWriteError('设置保存失败，更改可能在重启后丢失')
-      return false
-    } else {
-      setPrefsWriteError('')
-      return true
-    }
+  const update = (patch: Partial<Prefs>) => {
+    // Reflect taps immediately, then serialize the read/merge/write operations.
+    const request = ++prefsVersion.current
+    if (patch.bodyWeightKg !== undefined) weightRef.current = patch.bodyWeightKg
+    setPrefs(current => current && { ...current, ...patch })
+    const operation = pendingPrefs.current.then(async () => {
+      const next = await savePreferences(patch)
+      if (mountedRef.current && request === prefsVersion.current) setPrefs(next)
+      return !didPreferencesWriteFail()
+    }).catch(() => false)
+    pendingPrefs.current = operation
+    return operation.then(saved => {
+      if (mountedRef.current && request === prefsVersion.current) {
+        setPrefsWriteError(saved ? '' : '设置保存失败，更改可能在重启后丢失')
+      }
+      return saved
+    })
   }
 
   const toggleHaptic = async (value: boolean) => {
@@ -172,23 +195,22 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
   }
 
   const adjustWeight = (delta: number) => {
-    const current = prefs?.bodyWeightKg ?? 65
-    void update({ bodyWeightKg: Math.min(200, Math.max(30, Math.round(current + delta))) })
+    const next = stepWeight(weightRef.current, delta)
+    if (next !== weightRef.current) void update({ bodyWeightKg: next })
   }
 
   const openWeightSheet = () => {
     if (!prefs) return
-    setWeightDraft(String(Math.round(prefs.bodyWeightKg ?? 65)))
+    setWeightDraft(String(Math.round(weightRef.current * 10) / 10))
     setWeightError('')
     setWeightSheetOpen(true)
   }
 
   const commitWeightDraft = async () => {
     if (weightSavingRef.current) return
-    const raw = weightDraft.trim()
-    const parsed = Number(raw)
-    if (!/^\d{2,3}$/.test(raw) || !Number.isInteger(parsed) || parsed < 30 || parsed > 200) {
-      setWeightError('请输入 30 到 200 之间的整数（千克）。')
+    const parsed = parseWeight(weightDraft)
+    if (!Number.isFinite(parsed) || parsed < 30 || parsed > 250) {
+      setWeightError('请输入 30 到 250 千克，最多保留一位小数。')
       return
     }
     weightSavingRef.current = true
@@ -460,6 +482,7 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
       ) : null}
       <Header title="设置" back={false} large />
       <ScrollView
+        ref={tabScrollRef}
         style={styles.flex}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 + dockInset }]}
       >
@@ -598,7 +621,7 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
 
         <SettingsGroup title="训练偏好" spaced>
           <View style={styles.weightRow}>
-            <View style={styles.rowText}>
+            <View style={{ flexGrow: 1, flexBasis: 152 }}>
               <Text style={styles.rowTitle}>体重估算（千克）</Text>
               <Text style={styles.rowDesc}>点按数字可快速输入，教练课优先读最近称重</Text>
             </View>
@@ -606,26 +629,26 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="体重减一千克"
-                disabled={!prefs}
-                style={({ pressed }) => [styles.weightButton, pressed && { opacity: sport.opacity.pressed }]}
+                disabled={displayedWeight === undefined || displayedWeight <= 30}
+                style={({ pressed }) => [styles.weightButton, { opacity: displayedWeight === undefined || displayedWeight <= 30 ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 }]}
                 onPress={() => adjustWeight(-1)}
               >
                 <Text style={styles.weightButtonText}>−</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`当前体重 ${Math.round(prefs?.bodyWeightKg ?? 65)} 千克，点按输入`}
+                accessibilityLabel={displayedWeight === undefined ? '正在读取估算体重' : `当前体重 ${displayedWeight} 千克，点按输入`}
                 disabled={!prefs}
                 onPress={openWeightSheet}
                 style={styles.weightValueButton}
               >
-                <Text style={styles.weightValue}>{Math.round(prefs?.bodyWeightKg ?? 65)}</Text>
+                <Text style={styles.weightValue}>{displayedWeight ?? '—'}</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="体重加一千克"
-                disabled={!prefs}
-                style={({ pressed }) => [styles.weightButton, pressed && { opacity: sport.opacity.pressed }]}
+                disabled={displayedWeight === undefined || displayedWeight >= 250}
+                style={({ pressed }) => [styles.weightButton, { opacity: displayedWeight === undefined || displayedWeight >= 250 ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 }]}
                 onPress={() => adjustWeight(1)}
               >
                 <Text style={styles.weightButtonText}>＋</Text>
@@ -932,9 +955,10 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
               disabled={weightSaving}
               accessibilityState={{ disabled: weightSaving }}
               onPress={() => {
-                const raw = weightDraft.trim()
-                const base = /^\d{2,3}$/.test(raw) ? Number(raw) : Math.round(prefs?.bodyWeightKg ?? 65)
-                setWeightDraft(String(Math.min(200, Math.max(30, base + step))))
+                setWeightDraft(draft => {
+                  const base = parseWeight(draft)
+                  return String(stepWeight(Number.isFinite(base) ? base : weightRef.current, step))
+                })
                 setWeightError('')
               }}
               style={({ pressed }) => [styles.weightQuickChip, { opacity: weightSaving ? sport.opacity.disabled : pressed ? sport.opacity.pressed : 1 }]}
@@ -947,10 +971,10 @@ export default function SettingsScreen({ navigation }: MainTabScreen<'Profile'>)
           accessibilityLabel="输入体重（千克）"
           value={weightDraft}
           onChangeText={value => { setWeightDraft(value); setWeightError('') }}
-          keyboardType="number-pad"
+          keyboardType="decimal-pad"
           maxLength={16}
           editable={!weightSaving}
-          placeholder="30–200"
+          placeholder="30–250，可填一位小数"
           placeholderTextColor={theme.mutedStrong}
           style={styles.weightInput}
           returnKeyType="done"

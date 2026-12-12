@@ -231,6 +231,87 @@ function makeSession(id, templateId = 'route-a') {
   }
 }
 
+test('会话批量读取一次路线，快照免读，异常可重试且不丢历史', async () => {
+  resetState()
+  const storage = loadService(path.join('services', 'storage.js'))
+  const original = AsyncStorageMock.getItem
+  let reads = 0, fail = false
+  AsyncStorageMock.getItem = async key => {
+    if (key === ROUTES_KEY) {
+      reads++
+      if (fail) throw Error('route read failed')
+    }
+    return original(key)
+  }
+  try {
+    store.set(ROUTES_KEY, JSON.stringify([makeRoute('a', '旧', 2), makeRoute('a', '新', 3)]))
+    const sessions = Array.from({ length: 100 }, (_, i) => makeSession('s' + i, i === 99 ? 'missing' : 'a'))
+    sessions[0].routeSnapshot = { name: '训练时的名称' }
+    store.set(SESSIONS_KEY, JSON.stringify(sessions))
+    assert.deepEqual(await storage.listSessions(0), [])
+    assert.equal(reads, 0)
+    const rows = await storage.listSessions()
+    assert.equal(reads, 1)
+    assert.equal(rows.length, 100)
+    assert.equal(rows[0].routeSnapshot.name, '训练时的名称')
+    assert.equal(rows[1].routeSnapshot.name, '新')
+    assert.equal(rows[99].routeSnapshot.name, '已删除的路线')
+    fail = true
+    await assert.rejects(storage.listSessions())
+    assert.equal((await storage.listSessions(1))[0].routeSnapshot.name, '训练时的名称')
+    assert.equal((await storage.getSession('s0')).routeSnapshot.name, '训练时的名称')
+    assert.equal(reads, 2)
+    fail = false
+    assert.deepEqual(await storage.listSessions(), rows)
+  } finally {
+    AsyncStorageMock.getItem = original
+    resetState()
+  }
+})
+
+// Run after build:services-test with STEPLOOP_SESSION_BENCH=1. No fake I/O delays.
+if (process.env.STEPLOOP_SESSION_BENCH === '1') test('session read benchmark', async () => {
+  const { performance } = require('node:perf_hooks')
+  const { normalizeSession } = loadService(path.join('core', 'session.js'))
+  const { historyRepository } = loadService(path.join('services', 'history-repository.js'))
+  const storage = loadService(path.join('services', 'storage.js'))
+  const before = async () => {
+    const page = await historyRepository.listSessions()
+    const result = []
+    for (const item of page.items) result.push(normalizeSession(item, await storage.getRoute(item.templateId)))
+    return result
+  }
+  for (const count of [1, 20, 100]) for (const snapshots of [false, true]) {
+    resetState()
+    const routes = Array.from({ length: 12 }, (_, i) => {
+      const route = makeRoute('r' + i, '楼梯' + i)
+      route.segments[0].features = Array.from({ length: 100 }, () => [0.51, 0.47, 1.208, 0.11])
+      return route
+    })
+    const sessions = Array.from({ length: count }, (_, i) => {
+      const row = makeSession('s' + i, routes[i % routes.length].id)
+      return snapshots ? normalizeSession(row, routes[i % routes.length]) : row
+    })
+    store.set(ROUTES_KEY, JSON.stringify(routes))
+    store.set(SESSIONS_KEY, JSON.stringify(sessions))
+    const after = () => storage.listSessions()
+    assert.deepEqual(await before(), await after())
+    const old = [], next = []
+    for (let i = 0; i < 25; i++) {
+      const pair = [[before, old], [after, next]]
+      for (const [fn, samples] of (i % 2 ? pair.reverse() : pair)) {
+        const start = performance.now()
+        await fn()
+        if (i >= 4) samples.push(performance.now() - start)
+      }
+    }
+    const median = arr => arr.sort((a, b) => a - b)[10]
+    console.log(JSON.stringify({ count, snapshots, bytes: Buffer.byteLength(store.get(ROUTES_KEY)),
+      beforeMs: median(old), afterMs: median(next), speedup: median(old) / median(next) }))
+  }
+  resetState()
+})
+
 function makeWorkout(id, templateId = 'route-a') {
   return {
     id,

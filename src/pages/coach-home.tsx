@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react'
-import { Alert, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import React, { useMemo, useRef, useState } from 'react'
+import { Alert, Pressable, RefreshControl, type ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { UIIcon, resolveUIIconName } from '../components/ui-icon'
 import { TrackedImage } from '../components/tracked-image'
 import { MainTabScreen } from '../navigation/types'
@@ -7,10 +7,7 @@ import { Button, Card, Pill, useReduceMotion } from '../components/ui'
 import { Disclosure } from '../components/disclosure'
 import { FlowSheet } from '../components/flow-sheet'
 import { CoachMessage, CoachPage, CoachSection, CoachText, WeightTrend, displayDate, minutesText, todayKey, useCoachData } from '../components/coach-ui'
-import {
-  COACH_COURSES, activeEnrollment, addDays, courseById, endDate, habitLesson, latestWeight,
-  nextSession, sessionProgress, weekStart, weeklySummary, weightGoalReached,
-} from '../core/coach'
+import { COACH_COURSES, coachOverview, courseById, endDate, habitLesson } from '../core/coach'
 import type { CoachEnrollment } from '../core/coach'
 import { setEnrollmentStatus } from '../services/coach-storage'
 import { getCourseIconAccent, getThemeSkinId, isLargeText, isMotionRing, skinTypography, sport, typography, useTheme } from '../theme'
@@ -20,7 +17,7 @@ import { MotionHeroSurfaceArt, MotionRingArc } from '../components/motion-ring-g
 import { MotionPressable } from '../components/motion-pressable'
 import { DataRefreshRegion } from '../components/data-refresh-region'
 
-export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
+export default function CoachHome({ navigation, tabScrollRef }: MainTabScreen<'Coach'> & { tabScrollRef?: React.Ref<ScrollView> }) {
   const t = useTheme(), data = useCoachData(navigation)
   const skinId = getThemeSkinId(t)
   const motionRing = isMotionRing(t)
@@ -32,11 +29,9 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
   const [manageOpen, setManageOpen] = useState(false)
   const lock = useRef(false)
   const s = data.state, today = todayKey()
-  const e = s ? activeEnrollment(s) : undefined
+  const overview = useMemo(() => s ? coachOverview(s, today) : undefined, [s, today])
+  const { active: e, summary, next, recent, weekSessions = [] } = overview ?? {}
   const expired = !!e && endDate(e) < today
-  const summary = s && e ? weeklySummary(s, e, today) : undefined
-  const next = s && e ? nextSession(s, e, today) : undefined
-  const recent = s ? latestWeight(s, today) : undefined
   const { fontScale, width } = useWindowDimensions()
   const largeText = isLargeText(fontScale)
   const showWatermark = !largeText && width >= 340
@@ -113,10 +108,6 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
       ])
   }
 
-  const weekSessions = s && e
-    ? s.sessions.filter(v => v.enrollmentId === e.id && v.date >= weekStart(today) && v.date <= addDays(weekStart(today), 6))
-    : []
-
   const otherEnrollments = s ? [...s.enrollments].filter(v => v.status === 'paused' || v.status === 'completed').reverse() : []
   const pausedEnrollments = otherEnrollments.filter(stage => stage.status === 'paused')
   const recentOther = e ? otherEnrollments : otherEnrollments.filter(stage => stage.status === 'completed')
@@ -134,7 +125,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
             <Pill tone={paused ? 'warn' : 'default'}>{paused ? '已暂停' : '已结束'}</Pill>
           </View>
           <CoachText size="small" tone="muted">
-            {v.startedOn} 开始 · 已完成 {s.sessions.filter(session => session.enrollmentId === v.id && sessionProgress(s, session).completed).length} 次课程
+            {v.startedOn} 开始 · 已完成 {overview?.completedByEnrollment.get(v.id) ?? 0} 次课程
           </CoachText>
           {paused ? <>
             {ended ? (
@@ -152,7 +143,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
     ? Number((recent.weightKg - e.targetWeightKg).toFixed(1))
     : undefined
 
-  return <CoachPage title="教练" back={false} hero={s && !e ? introduction : undefined}
+  return <CoachPage scrollRef={tabScrollRef} title="教练" back={false} hero={s && !e ? introduction : undefined}
     refreshControl={<RefreshControl refreshing={pulling} colors={[t.brandText]} tintColor={t.brandText}
       onRefresh={() => {
         setPulling(true)
@@ -225,7 +216,7 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               {expired ? '训练、称重和复盘都会保留，你可以结束旧阶段或另订新计划。' : next
                 ? (next.date === today ? `第 ${next.week} 周 · 本次` : `下次 ${displayDate(next.date)}`) +
                   `净上爬 ${minutesText(next.targetMinutes)} 分钟，另含热身、返回和恢复。`
-                : '本阶段课程已完成，保持舒适的日常活动。'}
+                : '本阶段暂无后续安排，保持舒适的日常活动。'}
             </CoachText>
           </View>
           {expired ? <>
@@ -274,11 +265,11 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
               {weightDelta !== undefined ? (
                 <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: t.brandSoft }}>
                   <Text style={{ fontSize: 12, fontWeight: '700', color: t.brandText }}>
-                    {e.goalMode === 'maintain'
+                    {e.goalMode === 'maintain' || e.status === 'maintaining'
                       ? `维持参考 ${e.targetWeightKg} kg`
                       : weightDelta > 0
                         ? `距目标 ${e.targetWeightKg} 还差 ${weightDelta.toFixed(1)} kg`
-                        : `已达到目标 ${e.targetWeightKg} kg`}
+                        : overview?.reached ? `近期均重已达标 ${e.targetWeightKg} kg` : `本次称重已达标 ${e.targetWeightKg} kg`}
                   </Text>
                 </View>
               ) : null}
@@ -286,8 +277,15 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
             <CoachText size="caption" tone="muted">
               {displayDate(endDate(e))} 阶段复盘{recent ? ` · 最近称重 ${recent.date}（起始 ${e.initialWeightKg} 公斤）` : ''}
             </CoachText>
-            <WeightTrend readings={s.weighIns.filter(w => w.date >= e.startedOn && w.date <= today)} target={e.targetWeightKg} />
-            {!expired && e.status !== 'maintaining' && e.goalMode === 'lose' && weightGoalReached(s, e, today) ? (
+            <MotionPressable
+              accessibilityRole="button"
+              accessibilityLabel={recent ? `最近 ${recent.weightKg} 公斤，打开体重趋势与称重记录` : '添加称重记录'}
+              style={{ minHeight: t.tapMin }}
+              onPress={() => navigation.navigate('CoachRecords', { tab: 'weight' })}
+            >
+              <WeightTrend readings={overview?.readings ?? []} target={e.targetWeightKg} />
+            </MotionPressable>
+            {!expired && e.status !== 'maintaining' && e.goalMode === 'lose' && overview?.reached ? (
               <Button title="近期均重达到目标，转入维持" disabled={busy} onPress={() => void status(e.id, 'maintaining')} />
             ) : null}
           </CoachSection>
@@ -311,6 +309,12 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
             }
           >
             <DataRefreshRegion busy={data.loading} label="正在更新本周课程进度">
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={`本周完成 ${summary.completed} 次，共 ${summary.planned} 次，净上爬 ${minutesText(summary.minutes)} 分钟，打开本周复盘`}
+                onPress={() => navigation.navigate('CoachReview', { enrollmentId: e.id })}
+                style={{ minHeight: t.tapMin }}
+              >
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <View style={{ gap: 2, flexShrink: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
@@ -333,13 +337,13 @@ export default function CoachHome({ navigation }: MainTabScreen<'Coach'>) {
                 />
               ) : null}
               </View>
+              </MotionPressable>
             </DataRefreshRegion>
             {summary.attempted > summary.completed ? (
               <CoachText size="caption" tone="muted">未完成的努力也已保留在训练记录中。</CoachText>
             ) : null}
             <View>
-              {weekSessions.map((session, index) => {
-                const progress = sessionProgress(s, session)
+              {weekSessions.map(({ session, progress }, index) => {
                 const isToday = session.date === today
                 const isPastMissed = !progress.completed && (session.skipped || session.date < today)
                 const isFirst = index === 0

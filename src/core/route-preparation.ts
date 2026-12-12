@@ -1,5 +1,5 @@
 import { buildSegments } from './analysis'
-import { createMotionReference } from './route-motion'
+import { createMotionReference } from './motion-reference'
 import { PressureTrend } from './pressure-trend'
 import { FeatureFrame, ManualMark, RouteSegment, RouteTemplate } from './types'
 

@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { type FlatList, Platform, Pressable, type ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { BottomTabBarHeightCallbackContext, BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { TabActions, useNavigationState } from '@react-navigation/native'
+import { TabActions, useNavigationState, useScrollToTop } from '@react-navigation/native'
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -12,10 +12,6 @@ import { useReduceMotion } from '../hooks/use-reduce-motion'
 import { GLASS_DOCK_CONTENT_HEIGHT, GLASS_DOCK_H_MARGIN, GLASS_DOCK_MARGIN } from '../components/glass-material'
 import { UIIcon } from '../components/ui-icon'
 import { triggerHaptic } from '../services/preferences'
-import TrainHomeScreen from '../pages/Home'
-import CoachHome from '../pages/coach-home'
-import HistoryPage from '../pages/History'
-import SettingsScreen from '../pages/Settings'
 
 const Tab = createBottomTabNavigator<MainTabParamList>()
 
@@ -56,12 +52,26 @@ const blurTargetRefs: Record<TabRouteName, React.RefObject<View | null>> = {
 const GlacierTargetReadyContext = createContext<Partial<Record<TabRouteName, boolean>>>({})
 const GlacierMarkReadyContext = createContext<(name: TabRouteName) => void>(() => {})
 
-function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<any>) {
+function makeGlacierScreen(routeName: TabRouteName, resolveScreen: () => React.ComponentType<any>) {
   function GlacierScreen(props: any) {
+    const Screen = resolveScreen()
     const markReady = useContext(GlacierMarkReadyContext)
     const selected = useNavigationState(state => state.routes[state.index]?.name === routeName)
     const theme = useTheme()
     const reduced = useReduceMotion()
+    // A second tap on the current destination returns to its first action.
+    const scroll = React.useRef<ScrollView | FlatList | null>(null)
+    const top = React.useMemo(() => ({
+      current: {
+        scrollToTop() {
+          const list = scroll.current
+          if (!list) return
+          if ('scrollToOffset' in list) list.scrollToOffset({ offset: 0, animated: !reduced })
+          else list.scrollTo({ y: 0, animated: !reduced })
+        },
+      },
+    }), [reduced])
+    useScrollToTop(top)
     const entrance = useSharedValue(routeName === 'Train' || reduced ? 1 : 0)
     useEffect(() => {
       if (reduced) entrance.set(1)
@@ -78,7 +88,7 @@ function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<
           style={styles.screenFrame}
           onLayout={() => markReady(routeName)}
         >
-          <Screen {...props} />
+          <Screen {...props} tabScrollRef={scroll} />
         </BlurTargetView>
         {!reduced && <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.paper }, entranceStyle]} />}
@@ -89,10 +99,10 @@ function makeGlacierScreen(routeName: TabRouteName, Screen: React.ComponentType<
   return GlacierScreen
 }
 
-const TrainTabScreen = makeGlacierScreen('Train', TrainHomeScreen)
-const CoachTabScreen = makeGlacierScreen('Coach', CoachHome)
-const HistoryTabScreen = makeGlacierScreen('History', HistoryPage)
-const ProfileTabScreen = makeGlacierScreen('Profile', SettingsScreen)
+const TrainTabScreen = makeGlacierScreen('Train', () => require('../pages/Home').default)
+const CoachTabScreen = makeGlacierScreen('Coach', () => require('../pages/coach-home').default)
+const HistoryTabScreen = makeGlacierScreen('History', () => require('../pages/History').default)
+const ProfileTabScreen = makeGlacierScreen('Profile', () => require('../pages/Settings').default)
 
 function GlassDockBackground({ routeName }: { routeName: TabRouteName }) {
   const theme = useTheme()
@@ -201,6 +211,7 @@ function GlacierDockBar(props: BottomTabBarProps) {
                   accessibilityLabel={TAB_LABEL[name]}
                   accessibilityState={{ selected }}
                   style={({ pressed }) => [styles.dockButton, pressed && { backgroundColor: pressFill }]}
+                  onLongPress={() => props.navigation.emit({ type: 'tabLongPress', target: route.key })}
                   onPress={() => {
                     const event = props.navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
                     if (!selected && !event.defaultPrevented) {

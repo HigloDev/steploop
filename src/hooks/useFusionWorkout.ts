@@ -211,7 +211,7 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
         try { await stopBackgroundTraining() } catch (e) { console.warn('[fusion] 停止后台采样失败', e) }
       }
       try { evidence?.close(Date.now()) } catch { /* 证据文件写入失败不影响成绩 */ }
-      try { deactivateKeepAwake('fusion-workout') } catch (e) { console.warn('[fusion] 释放屏幕常亮失败', e) }
+      try { await deactivateKeepAwake('fusion-workout') } catch (e) { console.warn('[fusion] 释放屏幕常亮失败', e) }
     })().finally(() => { stopPromiseRef.current = undefined })
     stopPromiseRef.current = task
     return task
@@ -222,15 +222,21 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
     let cancelled = false
     closedRef.current = false
     setStatus('starting')
+    setSnapshot(undefined)
     setError(undefined)
     setSensorWarning(undefined)
     setCaptureGapWarning(undefined)
     const previousCleanup = waitForFusionCleanup()
     const startup = (async () => {
+      let openingSensors = false
       try {
         await previousCleanup
         if (cancelled) return
-        const prefs = await getPreferences()
+        engineRef.current = undefined
+        // getPreferences may return the shared settings cache. A coach's
+        // weigh-in is scoped to this session, never to the next solo workout.
+        const prefs = { ...await getPreferences() }
+        if (cancelled) return
         if (coachRef.current && !params.resume && coachWeightRef.current !== undefined) {
           prefs.bodyWeightKg = coachWeightRef.current
         }
@@ -242,37 +248,37 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
         let startFloor = params.startFloor ?? 1
         if (params.resume) {
           const checkpoint = await loadFusionCheckpoint()
-          if (checkpoint) {
-            coachRef.current = checkpoint.coach
-            coachWeightRef.current = checkpoint.coachBodyWeightKg
-            workoutIdRef.current = checkpoint.workoutId
-            startedAtRef.current = checkpoint.startedAt
-            selected = checkpoint.template
-            buildingLocationRef.current = checkpoint.buildingLocation
-            resumeRounds = checkpoint.rounds
-            const checkpointWeight = checkpoint.calorieProfile?.bodyWeightKg ?? checkpoint.bodyWeightKg ??
-              checkpoint.coachBodyWeightKg ?? prefs.bodyWeightKg
-            if (checkpoint.endedAt !== undefined) {
-              // Ended checkpoints are frozen results: use their stored profile and estimates as-is.
-              calorieProfile = checkpoint.calorieProfile
-            } else if (checkpoint.calorieProfile === undefined) {
-              // Legacy checkpoints predate segmented profiles. Keep their original
-              // whole-workout estimate path so previously measured calories survive.
-              calorieProfile = undefined
-            } else if (isAutomaticStairCalorieProfile(checkpoint.calorieProfile)) {
-              calorieProfile = checkpoint.calorieProfile
-            } else {
-              // Existing legacy segmented checkpoints keep completed portions while
-              // subsequent rounds use automatic cadence evidence.
-              calorieProfile = createAutomaticStairCalorieProfile(checkpointWeight)
-            }
-            prefsRef.current = { ...prefs, bodyWeightKg: checkpointWeight }
-            startFloor = checkpoint.startFloor
-            calibratedRef.current = checkpoint.calibrated
-            replaceTemplateIdRef.current = checkpoint.replaceTemplateId
-            pendingEndAt = checkpoint.endedAt
-            if (checkpoint.rounds.length) setWarning('已恢复上次训练：已完成的轮次保留，当前这一轮请从楼下重新开始。')
+          if (cancelled) return
+          if (!checkpoint) throw new Error('找不到上次训练的恢复点，请返回首页查看记录。')
+          coachRef.current = checkpoint.coach
+          coachWeightRef.current = checkpoint.coachBodyWeightKg
+          workoutIdRef.current = checkpoint.workoutId
+          startedAtRef.current = checkpoint.startedAt
+          selected = checkpoint.template
+          buildingLocationRef.current = checkpoint.buildingLocation
+          resumeRounds = checkpoint.rounds
+          const checkpointWeight = checkpoint.calorieProfile?.bodyWeightKg ?? checkpoint.bodyWeightKg ??
+            checkpoint.coachBodyWeightKg ?? prefs.bodyWeightKg
+          if (checkpoint.endedAt !== undefined) {
+            // Ended checkpoints are frozen results: use their stored profile and estimates as-is.
+            calorieProfile = checkpoint.calorieProfile
+          } else if (checkpoint.calorieProfile === undefined) {
+            // Legacy checkpoints predate segmented profiles. Keep their original
+            // whole-workout estimate path so previously measured calories survive.
+            calorieProfile = undefined
+          } else if (isAutomaticStairCalorieProfile(checkpoint.calorieProfile)) {
+            calorieProfile = checkpoint.calorieProfile
+          } else {
+            // Existing legacy segmented checkpoints keep completed portions while
+            // subsequent rounds use automatic cadence evidence.
+            calorieProfile = createAutomaticStairCalorieProfile(checkpointWeight)
           }
+          prefsRef.current = { ...prefs, bodyWeightKg: checkpointWeight }
+          startFloor = checkpoint.startFloor
+          calibratedRef.current = checkpoint.calibrated
+          replaceTemplateIdRef.current = checkpoint.replaceTemplateId
+          pendingEndAt = checkpoint.endedAt
+          if (checkpoint.rounds.length) setWarning('已恢复上次训练：已完成的轮次保留，当前这一轮请从楼下重新开始。')
         } else if (params.templateId) {
           selected = await getBuilding(params.templateId)
           if (!selected) throw new Error('找不到这个楼栋模板，可能已被删除。')
@@ -285,10 +291,14 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
         engineRef.current = engine
         const energy = new FusionCalorieTracker(calorieProfile, resumeRounds)
         calorieTrackerRef.current = energy
-        energy.observe(engine.snapshot(), engine.getRounds(), 'bookkeeping')
+        // getRounds deep-copies every floor. A sample never needs a fresh
+        // copy unless the engine has announced a completion or correction.
+        let done = engine.getRounds()
+        const initial = engine.snapshot()
+        energy.observe(initial, done, 'bookkeeping')
         setTemplate(engine.getTemplate())
-        setRounds(energy.decorate(engine.getRounds()))
-        feedbackRef.current = new WorkoutFeedbackTracker(engine.snapshot())
+        setRounds(energy.decorate(done))
+        feedbackRef.current = new WorkoutFeedbackTracker(initial)
         if (pendingEndAt !== undefined) {
           endedAtRef.current = pendingEndAt
           engine.finish(pendingEndAt)
@@ -299,8 +309,10 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
           return
         }
         engine.onRound(() => {
-          energy.observe(engine.snapshot(), engine.getRounds(), 'bookkeeping')
-          setRounds(energy.decorate(engine.getRounds()))
+          // Includes same-length edits from a gap or barometer correction.
+          done = engine.getRounds()
+          energy.observe(engine.snapshot(), done, 'bookkeeping')
+          setRounds(energy.decorate(done))
           setTemplate(engine.getTemplate())
           void persistCheckpoint()
         })
@@ -323,6 +335,7 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
           }
         }
         if (cancelled) return
+        openingSensors = true
         const recorder = new SensorRecorder({
           retainSamples: false,
           keepRunningInBackground: isBackgroundTrainingSupported(),
@@ -331,7 +344,7 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
                 (endedAtRef.current !== undefined && sample.t > endedAtRef.current)) return
             engine.pushSample(sample)
             const next = engine.snapshot(sample.t)
-            energy.observe(next, engine.getRounds(), 'sample')
+            energy.observe(next, done, 'sample')
             const feedback = feedbackRef.current?.observe(next)
             if (feedback) {
               setSnapshot(next)
@@ -362,7 +375,9 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
         recorderRef.current = recorder
         await recorder.start()
         if (cancelled) return
+        openingSensors = false
         void persistCheckpoint()
+        setSnapshot(engine.snapshot(Date.now()))
         setStatus('running')
         void triggerHaptic('success')
 
@@ -371,11 +386,10 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
           const now = Date.now()
           engine.tick(now)
           const next = engine.snapshot(now)
-          energy.observe(next, engine.getRounds(), 'bookkeeping')
+          energy.observe(next, done, 'bookkeeping')
           setSnapshot(next)
           const feedback = feedbackRef.current?.observe(next)
           if (feedback) void triggerHapticPattern(feedback)
-          const done = engine.getRounds()
           const observation: VoiceObservation = {
             workoutId: workoutIdRef.current,
             mode: 'full_auto',
@@ -393,7 +407,7 @@ export function useFusionWorkout(params: FusionWorkoutParams): FusionWorkoutApi 
         }, TICK_MS)
       } catch (e) {
         if (cancelled) return
-        setError(sensorStartErrorMessage(e) || (e instanceof Error ? e.message : String(e)))
+        setError(openingSensors ? sensorStartErrorMessage(e) : (e instanceof Error ? e.message : String(e)))
         setStatus('error')
         await stopSensors()
       }

@@ -10,7 +10,7 @@ import { getGlassSurfaceStyle } from '../components/glass-material'
 
 export default function CoachCourse({ navigation, route }: RootStackScreen<'CoachCourse'>) {
   const t = useTheme()
-  const course = courseById(route.params.courseId), data = useCoachData(navigation)
+  const course = courseById(route.params.courseId), data = useCoachData(navigation, 'course')
   const current = data.state ? activeEnrollment(data.state) : undefined
   const [linkError, setLinkError] = useState('')
   const enrollmentDisabled = !data.state || !!data.error

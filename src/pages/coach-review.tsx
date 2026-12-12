@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { RootStackScreen } from '../navigation/types'
 import { Button, Field, Pill } from '../components/ui'
@@ -15,14 +15,18 @@ const reviewReadFailure = '复盘草稿读取失败，已按默认内容开始�
 
 export default function CoachReviewPage({ navigation, route }: RootStackScreen<'CoachReview'>) {
   const t = useTheme()
-  const data = useCoachData(navigation), today = todayKey(), start = route.params.weekStart ?? weekStart(today)
+  const data = useCoachData(navigation), today = todayKey()
+  // A draft belongs to the week in which the form was opened, even across midnight.
+  const [openedWeek] = useState(() => weekStart(today))
+  const start = route.params.weekStart ?? openedWeek
   const key = route.params.enrollmentId + ':' + start
   const [draft, setDraft] = useState<ReviewDraft>(defaultDraft)
   const draftRef = useRef(draft), [busy, setBusy] = useState(false), lock = useRef(false)
   const [draftReady, setDraftReady] = useState(false), [draftError, setDraftError] = useState('')
   const e = data.state?.enrollments.find(v => v.id === route.params.enrollmentId)
   const stored = data.state?.reviews.find(r => r.id === key)
-  const summary = data.state && e ? weeklySummary(data.state, e, today) : undefined
+  const reviewDate = stored?.reviewedOn ?? today
+  const summary = useMemo(() => data.state && e ? weeklySummary(data.state, e, reviewDate) : undefined, [data.state, e, reviewDate])
   useEffect(() => {
     let live = true
     draftRef.current = defaultDraft
@@ -54,11 +58,12 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
   const save = async () => {
     if (lock.current || !draftReady || !e || !summary || stored) return
     if (!draftRef.current.effort) { data.setError('先选一项这一周的身体感受。'); return }
-    if (start !== weekStart(todayKey())) { data.setError('已跨入新的一周，请返回后重新打开复盘。'); return }
+    const reviewedOn = todayKey()
+    if (start !== weekStart(reviewedOn)) { data.setError('已跨入新的一周，请返回后重新打开复盘。'); return }
     const value = draftRef.current
     lock.current = true; setBusy(true); data.setError('')
     try {
-      const review: CoachReview = { id: key, enrollmentId: e.id, weekStart: start, reviewedOn: todayKey(),
+      const review: CoachReview = { id: key, enrollmentId: e.id, weekStart: start, reviewedOn,
         adjustment: value.adjustment, effort: value.effort as CoachEffort, habit: value.habit,
         note: value.note, createdAt: Date.now(), snapshot: { completed: summary.completed, planned: summary.planned,
           minutes: summary.minutes, weightChangeKg: summary.weightChangeKg } }
@@ -72,7 +77,11 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
 
   return <CoachPage title={stored ? '已保存的周复盘' : '本周复盘'}>
     {!data.state ? <CoachMessage error={data.error} loading={data.loading} retry={() => void data.refresh()} /> : null}
-    {e && summary && evidence ? <>
+    {data.state && !stored && start !== weekStart(today) ? (
+      <CoachText tone="muted" accessibilityRole="alert">
+        {route.params.weekStart ? '未找到这周的已保存复盘。' : '已跨入新的一周，请返回后重新打开复盘。'}
+      </CoachText>
+    ) : e && summary && evidence ? <>
       {/* 本周复盘摘要 Hero 卡 */}
       <View style={[getGlassSurfaceStyle(t, 'feature'), { padding: 18, gap: 10 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -88,7 +97,7 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
         </View>
         {e.courseId === 'weight' ? (
           <CoachText size="caption" tone="muted">
-            {evidence.weightChangeKg !== undefined
+            {typeof evidence.weightChangeKg === 'number' && Number.isFinite(evidence.weightChangeKg)
               ? '与前周相比，周均重变化 ' + (evidence.weightChangeKg > 0 ? '+' : '') + evidence.weightChangeKg.toFixed(1) + ' 公斤。'
               : '体重记录不足以比较周均值。相邻两周各有至少两天称重时，会显示趋势；缺少记录不会被当成体重稳定。'}
           </CoachText>
@@ -104,9 +113,7 @@ export default function CoachReviewPage({ navigation, route }: RootStackScreen<'
           {stored.effort === 'unwell' ? <CoachText size="small" tone="error">课程已暂停；先处理身体不适，再考虑继续。</CoachText> : null}
         </CoachSection>
         <Button title="回到教练" onPress={() => navigation.popTo('Main', { screen: 'Coach' })} />
-      </> : route.params.weekStart && route.params.weekStart !== weekStart(today) ? (
-        <CoachText tone="muted">未找到这周的已保存复盘。</CoachText>
-      ) : <>
+      </> : <>
         {draftError ? <CoachText size="small" tone="error" accessibilityRole="alert">{draftError}</CoachText> : null}
         <CoachSection card title="这一周，身体感觉怎样">
           <NativeChoice value={draft.effort} disabled={busy || !draftReady} options={[

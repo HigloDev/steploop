@@ -3246,7 +3246,7 @@ test('D14-guard 发布说明的关键声明与实现一致（防止声明漂移�
 
   // 3) 「训练入口从路线页移到训练页」
   assert.match(tabs, /initialRouteName="Train"/, '训练页必须是首页')
-  assert.match(tabs, /makeGlacierScreen\('Train', TrainHomeScreen\)/)
+  assert.match(tabs, /makeGlacierScreen\('Train', \(\) => require\('\.\.\/pages\/Home'\)\.default\)/)
   assert.match(tabs, /name="Train" component=\{TrainTabScreen\}/)
   assert.match(notes, /训练入口从「路线页」移到「训练」页/)
 

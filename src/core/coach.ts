@@ -109,7 +109,11 @@ export function activeEnrollment(state: CoachState): CoachEnrollment | undefined
   return state.enrollments.find(e => e.status === 'active' || e.status === 'maintaining')
 }
 export function latestWeight(state: CoachState, through: string): CoachWeighIn | undefined {
-  return state.weighIns.filter(w => w.date <= through).sort((a, b) => b.date.localeCompare(a.date))[0]
+  let latest: CoachWeighIn | undefined
+  for (const w of state.weighIns) {
+    if (w.date <= through && (!latest || w.date > latest.date)) latest = w
+  }
+  return latest
 }
 export function decimalNumber(text: string): number {
   const normalized = text.trim().replace(',', '.')
@@ -149,35 +153,86 @@ export function buildSessions(enrollment: CoachEnrollment): CoachSession[] {
   }
   return sessions
 }
+function progressTotals(session: CoachSession, minutes: number) {
+  return { minutes, completed: minutes + 0.001 >= session.targetMinutes }
+}
 export function sessionProgress(state: CoachState, session: CoachSession) {
   const workouts = state.workouts.filter(w => w.sessionId === session.id && w.enrollmentId === session.enrollmentId)
   const minutes = workouts.reduce((sum, w) => sum + w.minutes, 0)
-  return { workouts, minutes, completed: minutes + 0.001 >= session.targetMinutes }
+  return { workouts, ...progressTotals(session, minutes) }
 }
-export function nextSession(state: CoachState, e: CoachEnrollment, today: string): CoachSession | undefined {
+
+// One index per snapshot for bulk reads. Session IDs are unique within a validated state.
+export function indexSessionProgress(state: CoachState) {
+  const byId = new Map(state.sessions.map(s => [s.id, { enrollmentId: s.enrollmentId, minutes: 0 }]))
+  for (const workout of state.workouts) {
+    const row = byId.get(workout.sessionId)
+    if (row && row.enrollmentId === workout.enrollmentId) row.minutes += workout.minutes
+  }
+  return (session: CoachSession) => {
+    const row = byId.get(session.id)
+    return progressTotals(session, row?.enrollmentId === session.enrollmentId ? row.minutes : 0)
+  }
+}
+
+export function nextSession(state: CoachState, e: CoachEnrollment, today: string, progress = indexSessionProgress(state)): CoachSession | undefined {
   // Missed days never become catch-up debt. Today and future days remain available.
-  return state.sessions.filter(s => s.enrollmentId === e.id && s.date >= today && !s.skipped &&
-    !sessionProgress(state, s).completed).sort((a, b) => a.date.localeCompare(b.date))[0]
+  let next: CoachSession | undefined
+  for (const s of state.sessions) {
+    if (s.enrollmentId === e.id && s.date >= today && !s.skipped &&
+        (!next || s.date < next.date) && !progress(s).completed) next = s
+  }
+  return next
 }
-export function weeklySummary(state: CoachState, e: CoachEnrollment, date: string) {
-  const start = weekStart(date), end = addDays(start, 6)
+export function weeklySummary(state: CoachState, e: CoachEnrollment, date: string, progress = indexSessionProgress(state)) {
+  const start = weekStart(date), end = addDays(start, 6), priorStart = addDays(start, -7)
   const sessions = state.sessions.filter(s => s.enrollmentId === e.id && s.date >= start && s.date <= end)
-  const workouts = state.workouts.filter(w => w.enrollmentId === e.id && localDate(w.endedAt) >= start && localDate(w.endedAt) <= date)
+  const workouts = state.workouts.filter(w => {
+    if (w.enrollmentId !== e.id) return false
+    const day = localDate(w.endedAt)
+    return day >= start && day <= date
+  })
   const readings = state.weighIns.filter(w => w.date >= start && w.date <= date)
-  const prior = state.weighIns.filter(w => w.date >= addDays(start, -7) && w.date < start)
+  const prior = state.weighIns.filter(w => w.date >= priorStart && w.date < start)
   const average = (values: CoachWeighIn[]) => values.reduce((sum, w) => sum + w.weightKg, 0) / values.length
   const weightChangeKg = readings.length >= 2 && prior.length >= 2 ? average(readings) - average(prior) : undefined
-  const completed = sessions.filter(s => sessionProgress(state, s).completed).length
-  const attempted = sessions.filter(s => sessionProgress(state, s).minutes > 0).length
+  const totals = sessions.map(progress)
+  const completed = totals.filter(s => s.completed).length
+  const attempted = totals.filter(s => s.minutes > 0).length
   const minutes = workouts.reduce((sum, w) => sum + w.minutes, 0)
   const canIncrease = sessions.length > 0 && completed / sessions.length >= 0.8 &&
     workouts.length > 0 && workouts.every(w => w.effort === 'comfortable')
   return { start, end, planned: sessions.length, completed, attempted, minutes, readings: readings.length,
     weightChangeKg, canIncrease }
 }
+export function coachOverview(state: CoachState, today: string) {
+  const active = activeEnrollment(state)
+  const progress = indexSessionProgress(state)
+  const completedByEnrollment = new Map<string, number>()
+  for (const session of state.sessions) {
+    if (progress(session).completed) {
+      const id = session.enrollmentId
+      completedByEnrollment.set(id, (completedByEnrollment.get(id) ?? 0) + 1)
+    }
+  }
+  const summary = active && weeklySummary(state, active, today, progress)
+  const weekSessions = active && summary ? state.sessions
+    .filter(s => s.enrollmentId === active.id && s.date >= summary.start && s.date <= summary.end)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(session => ({ session, progress: progress(session) })) : []
+  return {
+    active, summary, weekSessions, completedByEnrollment,
+    next: active && nextSession(state, active, today, progress),
+    recent: latestWeight(state, today),
+    readings: active?.courseId === 'weight' ? state.weighIns.filter(w => w.date >= active.startedOn && w.date <= today) : [],
+    reached: active && weightGoalReached(state, active, today),
+  }
+}
+
 export function weightGoalReached(state: CoachState, e: CoachEnrollment, today: string): boolean {
   if (e.courseId !== 'weight' || e.goalMode !== 'lose' || !e.targetWeightKg) return false
-  const readings = state.weighIns.filter(w => w.date >= e.startedOn && w.date >= addDays(today, -6) && w.date <= today)
+  const from = addDays(today, -6)
+  const readings = state.weighIns.filter(w => w.date >= e.startedOn && w.date >= from && w.date <= today)
   return readings.length >= 2 && readings.reduce((sum, w) => sum + w.weightKg, 0) / readings.length <= e.targetWeightKg
 }
 export function reviewAdvice(summary: ReturnType<typeof weeklySummary>, effort: CoachEffort): string {
@@ -215,12 +270,12 @@ export function buildCoachWorkoutContext(state: CoachState, session: CoachSessio
     scheduledDate: session.date, targetMinutes: session.targetMinutes } }
 }
 export function workoutRecord(w: ClimbWorkout): CoachWorkoutRecord | undefined {
+  if (!w.coach || w.status !== 'completed' || !Number.isFinite(w.endedAt)) return undefined
   // Fusion durationMs includes stationary time; only movement evidence advances a course.
   const activeMs = w.recognitionVersion === FUSION_RECOGNITION_VERSION
     ? w.rounds.reduce((sum, round) => sum + (Number.isFinite(round.activeMs) && round.activeMs! >= 0 ? round.activeMs! : 0), 0)
     : w.activeDurationMs
-  if (!w.coach || w.status !== 'completed' || !Number.isFinite(activeMs) ||
-      activeMs < 0 || !Number.isFinite(w.endedAt)) return undefined
+  if (!Number.isFinite(activeMs) || activeMs < 0) return undefined
   const floors = Number.isFinite(w.totalFloorsCompleted) ? Math.max(0, w.totalFloorsCompleted) : 0
   // A confirmed manual floor count can exist without motion-duration evidence.
   // Keep those floors visible, but never fabricate time or complete a timed course.

@@ -17,7 +17,7 @@ import { getGlassSurfaceStyle } from '../components/glass-material'
 
 export default function CoachSession({ navigation, route }: RootStackScreen<'CoachSession'>) {
   const t = useTheme(), data = useCoachData(navigation), today = todayKey()
-  const [buildings, setBuildings] = useState<BuildingTemplate[]>([]), [selected, setSelected] = useState('')
+  const [buildings, setBuildings] = useState<BuildingTemplate[]>([]), [selected, setSelected] = useState<string | null>(null)
   const [warmed, setWarmed] = useState(false), [busy, setBusy] = useState(false)
   const [buildingsReady, setBuildingsReady] = useState(false), [loadAttempt, setLoadAttempt] = useState(0), lock = useRef(false)
   const [buildingsError, setBuildingsError] = useState('')
@@ -25,7 +25,10 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
   const session = data.state?.sessions.find(v => v.id === route.params.sessionId)
   const e = data.state?.enrollments.find(v => v.id === session?.enrollmentId)
   const progress = data.state && session ? sessionProgress(data.state, session) : undefined
+  const active = e?.status === 'active' || e?.status === 'maintaining'
+  const canPrepare = active && session?.date === today && !progress?.completed && !session.skipped
   useEffect(() => {
+    if (!canPrepare) return
     let live = true
     let generation = 0
     const load = async () => {
@@ -36,15 +39,17 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
         const all = await listBuildings()
         if (!live || request !== generation) return
         setBuildings(all)
-        setSelected(current => all.some(b => b.id === current) ? current : all[0]?.id ?? '')
+        // Empty string means the user explicitly chose a new building.
+        setSelected(current => current === '' || all.some(b => b.id === current) ? current : all[0]?.id ?? '')
         setBuildingsReady(true)
       } catch { if (live && request === generation) setBuildingsError('楼栋未能加载，请重试。') }
     }
-    void load(); const unsubscribe = navigation.addListener('focus', () => { void load() })
+    if (navigation.isFocused()) void load()
+    const unsubscribe = navigation.addListener('focus', () => { void load() })
     return () => { live = false; unsubscribe() }
-  }, [navigation, loadAttempt])
+  }, [navigation, loadAttempt, canPrepare])
   const start = async () => {
-    if (lock.current || !warmed || !buildingsReady) return
+    if (lock.current || !warmed || !buildingsReady || !canPrepare || selected === null) return
     lock.current = true; setBusy(true); setActionError('')
     try {
       await waitForFusionCleanup()
@@ -117,7 +122,9 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
         <CoachText size="small" tone="muted">{habitLesson(e, session.week).text}</CoachText>
       </CoachSection>
 
-      {!progress?.completed && !session.skipped && isToday ? <>
+      {!progress?.completed && !session.skipped && !active ? (
+        <CoachText tone="muted">此阶段已暂停或结束，请返回教练页查看当前安排。</CoachText>
+      ) : canPrepare ? <>
         {/* 浅底单选行，杜绝玻璃套玻璃 */}
         <CoachSection card title="选择训练楼栋" meta={buildingsReady ? (buildings.length ? `${buildings.length} 栋可用` : '首次标定') : undefined}>
           <CoachMessage error={buildingsError} loading={!buildingsReady && !buildingsError} retry={() => setLoadAttempt(v => v + 1)} />
@@ -129,7 +136,7 @@ export default function CoachSession({ navigation, route }: RootStackScreen<'Coa
               <Pressable
                 key={b.id || 'new'}
                 accessibilityRole="radio"
-                accessibilityLabel={b.name}
+                accessibilityLabel={b.name + '，' + b.detail}
                 accessibilityState={{ checked: isSelected, disabled: busy }}
                 disabled={busy}
                 onPress={() => setSelected(b.id)}

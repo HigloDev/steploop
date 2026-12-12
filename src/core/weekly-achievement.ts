@@ -1,8 +1,7 @@
-import { getRoundAchievementCount } from './floors'
 import { localDayKey, trainingStreakDays } from './landmarks'
 import { workoutCalories } from './fusion-workout'
-import { isEligibleTrendWorkout } from './progress-trends'
-import { deriveTrainingProgress } from './training-progress'
+import { isEligibleTrendWorkout, localWeekRange } from './progress-trends'
+import { workoutTotals } from './training-progress'
 import type { ClimbWorkout } from './types'
 
 export interface WeeklyAchievement {
@@ -18,25 +17,42 @@ export interface WeeklyAchievement {
   days: Array<{ at: number; label: string; floors: number }>
 }
 
+/** 历史仓库只校验 id；确认页面可以安全读取标题和各轮明细，不回写或修补原记录。 */
+export function isReadableWorkout(workout: ClimbWorkout): boolean {
+  const title = workout?.routeSnapshot?.locationName || workout?.routeSnapshot?.name
+  return typeof title === 'string' && Array.isArray(workout.rounds) &&
+    workout.rounds.every(round => !!round && typeof round === 'object' && !Array.isArray(round))
+}
+
 /** 首页与分享采用同一个周口径，仅导出汇总数，不带楼栋、位置或记录标识。 */
 export function buildWeeklyAchievement(workouts: ClimbWorkout[], now = Date.now()): WeeklyAchievement {
-  const progress = deriveTrainingProgress(workouts, now)
-  const eligible = workouts.filter(isEligibleTrendWorkout)
-  const week = eligible.filter(workout => workout.startedAt >= progress.weekStart && workout.startedAt <= progress.weekEnd)
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(progress.weekStart)
+  const { weekStart, weekEnd } = localWeekRange(now)
+  const days = ['一', '二', '三', '四', '五', '六', '日'].map((label, index) => {
+    const date = new Date(weekStart)
     date.setDate(date.getDate() + index)
-    return { at: date.getTime(), label: ['一', '二', '三', '四', '五', '六', '日'][index],
-      floors: week.filter(workout => localDayKey(workout.startedAt) === localDayKey(date.getTime()))
-        .reduce((sum, workout) => sum + workout.rounds.reduce((count, round) => count + getRoundAchievementCount(round), 0), 0) }
+    return { at: date.getTime(), label, floors: 0 }
   })
+  const activeDays: string[] = []
+  let floors = 0, ascentM = 0, count = 0, steps = 0, calories = 0, activeMs = 0
+  for (const workout of workouts) {
+    if (!isEligibleTrendWorkout(workout)) continue
+    // 连续天数可能跨周。只为本周逐轮计算，日柱和周总量共用同一组数字。
+    activeDays.push(localDayKey(workout.startedAt))
+    if (!(workout.startedAt >= weekStart && workout.startedAt <= weekEnd)) continue
+    const totals = workoutTotals(workout)
+    count++
+    floors += totals.floors
+    ascentM += totals.ascentM
+    days[(new Date(workout.startedAt).getDay() + 6) % 7].floors += totals.floors
+    calories += workoutCalories(workout)
+    for (const round of workout.rounds) {
+      steps += Math.max(0, round.steps ?? 0)
+      activeMs += Math.max(0, round.activeMs ?? round.durationMs ?? 0)
+    }
+  }
   return {
-    weekStart: progress.weekStart, weekEnd: progress.weekEnd,
-    floors: progress.floors, ascentM: progress.ascentM, workouts: progress.validWorkouts,
-    steps: week.reduce((sum, workout) => sum + workout.rounds.reduce((count, round) => count + Math.max(0, round.steps ?? 0), 0), 0),
-    calories: week.reduce((sum, workout) => sum + workoutCalories(workout), 0),
-    activeMs: week.reduce((sum, workout) => sum + workout.rounds.reduce((count, round) => count + Math.max(0, round.activeMs ?? round.durationMs ?? 0), 0), 0),
-    streak: trainingStreakDays(eligible.map(workout => localDayKey(workout.startedAt)), new Date(now)), days,
+    weekStart, weekEnd, floors, ascentM, workouts: count, steps, calories, activeMs, days,
+    streak: trainingStreakDays(activeDays, new Date(now)),
   }
 }
 

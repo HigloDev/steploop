@@ -46,12 +46,11 @@ import { calculateWorkoutSummary } from '../core/workout-summary'
 import { getFloorTransitionCount } from '../core/floors'
 import { ActiveWorkoutCheckpoint, ClimbSession, ClimbWorkout } from '../core/types'
 import { formatDuration } from '../core/math'
-import { deriveTrainingProgress } from '../core/training-progress'
+import { countWeeklyWorkouts } from '../core/training-progress'
+import { isReadableWorkout } from '../core/weekly-achievement'
 import {
   ArchiveNotice,
-  RoutePersonalBest,
   TrendBucket,
-  TrendPoint,
   buildTrend,
   computeRoutePersonalBests,
   describeArchiveNotice,
@@ -106,7 +105,8 @@ function formatDayHeading(ts: number): { main: string; tag: string } {
   const now = new Date()
   const targetStr = date.toDateString()
   if (targetStr === now.toDateString()) return { main, tag: '今天' }
-  const yesterday = new Date(now.getTime() - 86400000)
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
   if (targetStr === yesterday.toDateString()) return { main, tag: '昨天' }
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   return { main, tag: weekdays[date.getDay()] }
@@ -114,30 +114,31 @@ function formatDayHeading(ts: number): { main: string; tag: string } {
 
 function workoutToCard(w: ClimbWorkout): BaseCard {
   const summary = calculateWorkoutSummary(w.rounds, w.startedAt, w.endedAt)
-  const interrupted = w.rounds.some(r => r.completionReason === 'interrupted')
   const complete = w.status === 'completed' && summary.completeRounds > 0
+  let interrupted = false, corrected = false, manual = false
+  let pendingCount = 0, estimatedCount = 0
+  for (const round of w.rounds) {
+    if (round.completionReason === 'interrupted' || round.interruptions?.length) interrupted = true
+    if (round.completionSource === 'manual') manual = true
+    const changed = !!round.corrections?.length || (round.userCorrectionCount ?? 0) > 0
+    if (changed) corrected = true
+    if (round.floorConfirmation === 'pending') pendingCount++
+    if (round.estimated && !changed) estimatedCount++
+  }
   let statusText = '未完成'
   let statusTone: BaseCard['statusTone'] = 'default'
-  if (complete && !interrupted) {
-    statusText = '已完成'
-    statusTone = 'good'
-  } else if (interrupted) {
-    statusText = '含中断'
-    statusTone = 'warn'
-  }
-  if (w.rounds.some(r => r.completionSource === 'manual' || (r.corrections?.length ?? 0) > 0)) {
-    statusText = '已修正'
-    statusTone = 'warn'
-  }
-  const pendingCount = w.rounds.filter(round => round.floorConfirmation === 'pending').length
   if (pendingCount) {
     statusText = `${pendingCount} 轮楼层待确认`
     statusTone = 'warn'
-  }
-  const estimatedCount = w.rounds.filter(round => round.estimated === true && !round.corrections?.length).length
-  if (estimatedCount) {
+  } else if (estimatedCount) {
     statusText = `${estimatedCount} 轮估算`
     statusTone = 'warn'
+  } else if (corrected || interrupted) {
+    statusText = corrected ? '已修正' : '含中断'
+    statusTone = 'warn'
+  } else if (complete) {
+    statusText = manual ? '手动确认' : '已完成'
+    statusTone = 'good'
   }
   const floorsPerRound =
     getFloorTransitionCount(w.routeSnapshot.startFloor, w.routeSnapshot.endFloor) || w.routeSnapshot.floorsPerRound || 0
@@ -224,11 +225,6 @@ function formatTrendPeriod(label: string): string {
   if (unit === 'W') return `${year}年第${period}周`
   if (unit === 'Q') return `${year}年${QUARTERS[period - 1]}`
   return `${year}年${period}月`
-}
-
-function routeNameOf(workouts: ClimbWorkout[], templateId: string): string {
-  const workout = workouts.find(item => item.templateId === templateId)
-  return workout?.routeSnapshot?.locationName || workout?.routeSnapshot?.name || templateId
 }
 
 const PHASE_LABEL: Record<ActiveWorkoutCheckpoint['phase'], string> = {
@@ -319,7 +315,7 @@ const HistoryCardRow = memo(function HistoryCardRow({
   )
 })
 
-export default function HistoryScreen({ navigation, route }: MainTabScreen<'History'>) {
+export default function HistoryScreen({ navigation, route, tabScrollRef }: MainTabScreen<'History'> & { tabScrollRef?: React.Ref<FlatList<BaseCard>> }) {
   const theme = useTheme()
   const styles = useThemeStyles(makeStyles)
   const dockInset = useGlassDockInset()
@@ -334,7 +330,8 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
   const [managing, setManaging] = useState<BaseCard | null>(null)
   const [totalCompleted, setTotalCompleted] = useState(0)
   const [totalAscent, setTotalAscent] = useState(0)
-  const [week, setWeek] = useState({ validWorkouts: 0, floors: 0, ascentM: 0, consecutiveWeeks: 0 })
+  const [weeklyCount, setWeeklyCount] = useState(0)
+  const [unreadable, setUnreadable] = useState(0)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [readingSummary, setReadingSummary] = useState(false)
@@ -345,8 +342,6 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
   const [workouts, setWorkouts] = useState<ClimbWorkout[]>([])
   const [trendBucket, setTrendBucket] = useState<TrendBucket>('week')
   const [trendOpen, setTrendOpen] = useState(false)
-  const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([])
-  const [routeBests, setRouteBests] = useState<RoutePersonalBest[]>([])
   const [archiveNotice, setArchiveNotice] = useState<ArchiveNotice | undefined>(undefined)
 
   const refresh = useCallback(async (fromPull = false) => {
@@ -354,7 +349,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
     setReadingSummary(true)
     if (fromPull) setRefreshing(true)
     try {
-      const [nextWorkouts, sessions, cp, summary, fusionCp] = await Promise.all([
+      const [rawWorkouts, sessions, cp, summary, fusionCp] = await Promise.all([
         listWorkouts(),
         listSessions(),
         loadActiveCheckpoint(),
@@ -362,25 +357,21 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
         loadFusionCheckpoint(),
       ])
       if (request !== refreshRequest.current) return
+      const nextWorkouts = rawWorkouts.filter(isReadableWorkout)
       const items: BaseCard[] = [...nextWorkouts.map(workoutToCard), ...sessions.map(sessionToCard)]
       items.sort((a, b) => b.sortAt - a.sortAt)
       setLoadError('')
+      setUnreadable(rawWorkouts.length - nextWorkouts.length)
       setCards(items)
       const completed = items.filter(c => c.complete)
       setTotalCompleted(completed.length)
       setTotalAscent(completed.reduce((sum, c) => sum + c.ascentM, 0))
-      const progress = deriveTrainingProgress(nextWorkouts)
-      setWeek({
-        validWorkouts: progress.validWorkouts,
-        floors: progress.floors,
-        ascentM: progress.ascentM,
-        consecutiveWeeks: progress.consecutiveWeeks,
-      })
+      // 和首页、周报保持一致。缺少路线名不能打开详情，但仍可计入有效爬升。
+      setWeeklyCount(countWeeklyWorkouts(rawWorkouts))
       setCheckpoint(cp)
       setFusionPending(!!fusionCp)
       setWorkouts(nextWorkouts)
       setArchiveNotice(describeArchiveNotice(summary))
-      setRouteBests(computeRoutePersonalBests(nextWorkouts))
     } catch (err) {
       if (request !== refreshRequest.current) return
       setLoadError('读取记录失败，请重试。')
@@ -400,27 +391,42 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
     }, [refresh]),
   )
 
-  useEffect(() => {
+  const trendPoints = useMemo(() => {
+    if (!trendOpen) return []
     const { fromMs, toMs } = recentTrendWindow(trendBucket, TREND_SPAN[trendBucket])
-    setTrendPoints(
-      buildTrend(workouts, { bucket: trendBucket, fromMs, toMs }).map(point => ({
-        ...point,
-        label: formatTrendPeriod(point.label),
-      })),
-    )
-  }, [trendBucket, workouts])
+    return buildTrend(workouts, { bucket: trendBucket, fromMs, toMs }).map(point => ({
+      ...point,
+      label: formatTrendPeriod(point.label),
+    }))
+  }, [trendOpen, trendBucket, workouts])
+
+  const routeBests = useMemo(() => {
+    if (!trendOpen) return []
+    const names = new Map<string, string>()
+    for (const { templateId, routeSnapshot } of workouts) {
+      if (!names.has(templateId)) names.set(templateId, routeSnapshot.locationName || routeSnapshot.name || templateId)
+    }
+    return computeRoutePersonalBests(workouts).map(best => ({
+      ...best,
+      routeName: names.get(best.templateId) || best.templateId,
+    }))
+  }, [trendOpen, workouts])
 
   const selectedDay = route?.params?.dayAt
-  const dayLabel = selectedDay === undefined ? undefined : new Date(selectedDay).toDateString()
+  const dayLabel = selectedDay === undefined ? undefined : dayKey(selectedDay)
+  const matchingCards = useMemo(() => {
+    const candidates = applyFilter(cards, filter)
+    return dayLabel ? candidates.filter(card => dayKey(card.sortAt) === dayLabel) : candidates
+  }, [cards, filter, dayLabel])
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const searching = !!normalizedQuery
+  const searchIndex = useMemo(() => searching
+    ? matchingCards.map(card => `${card.title} ${card.subtitle} ${dateText(card.sortAt)}`.toLocaleLowerCase())
+    : null, [matchingCards, searching])
   const filtered = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase()
-    return applyFilter(cards, filter).filter(
-      card =>
-        (!dayLabel || new Date(card.sortAt).toDateString() === dayLabel) &&
-        (!normalizedQuery ||
-          `${card.title} ${card.subtitle} ${dateText(card.sortAt)}`.toLocaleLowerCase().includes(normalizedQuery)),
-    )
-  }, [cards, filter, dayLabel, query])
+    if (!searchIndex) return matchingCards
+    return matchingCards.filter((_, index) => searchIndex[index].includes(normalizedQuery))
+  }, [matchingCards, normalizedQuery, searchIndex])
 
   useEffect(() => {
     if (selectedDay !== undefined) {
@@ -503,6 +509,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
         </View>
       ) : null}
       <FlatList
+        ref={tabScrollRef}
         style={styles.flex}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 + dockInset }]}
         data={filtered}
@@ -548,6 +555,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
             ) : null}
 
             {archiveNotice ? <Notice>{archiveNotice.text}</Notice> : null}
+            {unreadable ? <Notice>有 {unreadable} 条训练明细不完整，暂时无法查看。原记录仍保留在本机。</Notice> : null}
 
             {!searchOpen && !loading && !loadError ? (
               <>
@@ -593,7 +601,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                     >
                       <StatPair large label="累计完成" value={String(totalCompleted)} unit="次" />
                       <View style={styles.glassSummaryDivider} />
-                      <StatPair large label="本周训练" value={String(week.validWorkouts)} unit="次" />
+                      <StatPair large label="本周训练" value={String(weeklyCount)} unit="次" />
                     </View>
                   </View>
                 </DataRefreshRegion>
@@ -647,7 +655,7 @@ export default function HistoryScreen({ navigation, route }: MainTabScreen<'Hist
                       <Text style={styles.weekLabel}>同路线最佳单轮</Text>
                       {routeBests.map(best => (
                         <View key={best.templateId} style={styles.trendItem}>
-                          <Text style={styles.trendLabel}>{routeNameOf(workouts, best.templateId)}</Text>
+                          <Text style={styles.trendLabel}>{best.routeName}</Text>
                           <MetricText style={styles.trendValue}>
                             {(best.bestRoundMs !== undefined ? `最快单轮 ${formatDuration(best.bestRoundMs)}` : '暂无完整轮')
                               + ` · ${best.bestWorkoutFloors ?? 0} 层 · ${(best.bestWorkoutAscentM ?? 0).toFixed(0)} 米`

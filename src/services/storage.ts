@@ -419,17 +419,27 @@ export async function saveSession(session: ClimbSession): Promise<SaveResult> {
 
 export async function getSession(id: string): Promise<ClimbSession | undefined> {
   const session = await historyRepository.getSession(id)
-  return session ? normalizeSession(session, await getRoute(session.templateId)) : undefined
+  if (!session) return undefined
+  return normalizeSession(session, session.routeSnapshot ? undefined : await getRoute(session.templateId))
 }
 
 export async function listSessions(limit?: number): Promise<ClimbSession[]> {
   const page = await historyRepository.listSessions(
     typeof limit === 'number' && limit >= 0 ? { limit } : undefined,
   )
+  // Snapshots are authoritative. Resolve older rows against one consistent set of
+  // routes, retaining getRoute's newest-first match for duplicate legacy IDs.
+  // A shared read error must reach the page's retry UI, not masquerade as zero rows.
+  const routes = new Map<string, RouteTemplate>()
+  if (page.items.some(session => !session.routeSnapshot)) {
+    for (const route of await listRoutes()) {
+      if (!routes.has(route.id)) routes.set(route.id, route)
+    }
+  }
   const normalized: ClimbSession[] = []
   for (const session of page.items) {
     try {
-      normalized.push(normalizeSession(session, await getRoute(session.templateId)))
+      normalized.push(normalizeSession(session, routes.get(session.templateId)))
     } catch (err) {
       // 跳过损坏的单条会话，避免一条坏数据让整个 history 页崩溃
       console.warn('[steploop] skip corrupted session', session?.id, err)

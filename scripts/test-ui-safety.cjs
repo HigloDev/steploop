@@ -250,7 +250,7 @@ for (const failed of [false, true]) test(failed
     '../core/building-template': {},
     '../core/floors': { normalizeFloorNumber: value => value },
     '../core/landmarks': { describeAscent: () => '' },
-    '../core/weekly-achievement': { buildWeeklyAchievement: () => ({ ascentM: 0, floors: 0, workouts: 0, streak: 0, days: [] }) },
+    '../core/weekly-achievement': { isReadableWorkout: () => true, buildWeeklyAchievement: () => ({ ascentM: 0, floors: 0, workouts: 0, streak: 0, days: [] }) },
     '../services/preferences': { triggerHaptic: async () => {} },
     '../core/math': { formatDuration: () => '01:00' },
     '../core/workout-summary': {},
@@ -317,6 +317,29 @@ function find(tree, predicate) {
     if (match) return match
   }
 }
+
+test('周图分日入口打开对应日期，静态海报没有多余的按钮', () => {
+  const hooks = runtime()
+  const { WeekBars } = load('src/components/training-visuals.tsx', {
+    react: hooks.react, 'react-native': native, '../theme': themeTokens,
+    './ui-icon': { UIIcon: 'UIIcon' }, '../core/floors': {}, '../core/math': {},
+  })
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    at: new Date(2026, 11, 7 + i).getTime(), label: '一二三四五六日'[i], floors: i === 2 ? 43 : 0,
+  }))
+  const pressed = []
+  const chart = hooks.render(() => WeekBars({ days, showValues: true, onSelectDay: at => pressed.push(at) }))
+  assert.equal(chart.props.accessible, false)
+  for (const day of days) {
+    const button = find(chart, n => n.props?.accessibilityRole === 'button' && n.props.accessibilityLabel.includes('周' + day.label))
+    assert.ok(button.props.accessibilityLabel.includes(day.floors + ' 层'))
+    button.props.onPress()
+  }
+  assert.deepEqual(pressed, days.map(day => day.at))
+  const poster = hooks.render(() => WeekBars({ days, inverted: true }))
+  assert.equal(poster.props.accessibilityRole, 'image')
+  assert.equal(find(poster, n => n.props?.accessibilityRole === 'button'), undefined)
+})
 
 function holdHarness({ immediate = false, holdMs = 1200 } = {}) {
   const hooks = runtime()
@@ -485,12 +508,18 @@ test('finishing onboarding after leaving the screen cannot navigate a second tim
 test('editing an old workout preserves its training date and chronological position', async () => {
   const hooks = runtime()
   let focusHistory
+  let trends = 0, rankings = 0
   const oldAt = new Date(2026, 9, 1, 9).getTime()
   const recentAt = new Date(2026, 9, 10, 9).getTime()
   const correctedAt = new Date(2026, 9, 15, 9).getTime()
   const base = { status: 'completed', rounds: [], routeSnapshot: { name: '楼栋', startFloor: 1, endFloor: 10 } }
-  const items = [{ ...base, id: 'old-corrected', startedAt: oldAt, endedAt: oldAt + 60000, updatedAt: correctedAt },
-    { ...base, id: 'recent', startedAt: recentAt, endedAt: recentAt + 60000, updatedAt: recentAt }]
+  const items = [
+    { ...base, id: 'old-corrected', startedAt: oldAt, endedAt: oldAt + 60000, updatedAt: correctedAt,
+      rounds: [{ corrections: [{}], interruptions: [{ startMs: 30, endMs: 50 }] }] },
+    { ...base, id: 'recent', startedAt: recentAt, endedAt: recentAt + 60000, updatedAt: recentAt,
+      rounds: [{ completionSource: 'manual', roundKind: 'calibration' }] },
+    { id: 'missing-rounds' },
+  ]
   const { default: Screen } = load('src/pages/History.tsx', {
     react: hooks.react, 'react-native': native, '@expo/vector-icons': icons,
     '@react-navigation/native': { useFocusEffect: callback => {
@@ -511,8 +540,13 @@ test('editing an old workout preserves its training date and chronological posit
     '../core/workout-summary': { calculateWorkoutSummary: () => ({ completeRounds: 1, totalFloors: 9, totalAscentM: 27, totalSteps: 180, totalElapsedMs: 60000, activeDurationMs: 60000 }) },
     '../core/floors': { getFloorTransitionCount: (start, end) => end - start },
     '../core/math': { formatDuration: () => '01:00' },
-    '../core/training-progress': { deriveTrainingProgress: () => ({ validWorkouts: 1, floors: 9, ascentM: 27, consecutiveWeeks: 1 }) },
-    '../core/progress-trends': { describeArchiveNotice: () => undefined, computeRoutePersonalBests: () => [], recentTrendWindow: () => ({}), buildTrend: () => [] },
+    '../core/training-progress': { countWeeklyWorkouts: () => 1 },
+    '../core/weekly-achievement': { isReadableWorkout: item => Array.isArray(item.rounds) },
+    '../core/progress-trends': {
+      describeArchiveNotice: () => undefined, recentTrendWindow: () => ({}),
+      computeRoutePersonalBests: () => { rankings++; return [] },
+      buildTrend: () => { trends++; return [] },
+    },
   })
   const navigation = { addListener: () => () => {} }
   const render = () => hooks.render(() => Screen({ navigation }))
@@ -521,6 +555,9 @@ test('editing an old workout preserves its training date and chronological posit
   const list = find(render(), node => node.type === 'FlatList')
   assert.deepEqual(list.props.data.map(card => card.id), ['recent', 'old-corrected'])
   assert.equal(list.props.data[1].sortAt, oldAt)
+  assert.equal(list.props.data[1].interrupted, true)
+  assert.deepEqual(list.props.data.map(card => card.statusText), ['手动确认', '已修正'])
+  assert.ok(find(list.props.ListHeaderComponent, node => node.type === 'Notice'))
   const rowEl = list.props.renderItem({ item: list.props.data[1], index: 1 })
   const card = typeof rowEl.type === 'function' ? rowEl.type(rowEl.props) : rowEl
   assert.ok(find(card, node => node.props.accessibilityLabel?.includes('2026.10.01')))
@@ -532,6 +569,19 @@ test('editing an old workout preserves its training date and chronological posit
   assert.deepEqual(duringRefresh.props.data.map(card => card.id), ['recent', 'old-corrected'])
   assert.equal(duringRefresh.props.refreshing, false)
   await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([trends, rankings], [0, 0], 'leave expensive hidden sections untouched')
+  const disclosure = find(list.props.ListHeaderComponent, node => node.type === 'Disclosure')
+  disclosure.props.onToggle(true)
+  render()
+  render()
+  assert.deepEqual([trends, rankings], [1, 1], 'open once and reuse the same results')
+  find(render(), node => node.type === 'Header').props.rightContent.props.onPress()
+  const input = find(render(), node => node.props.accessibilityLabel === '输入楼栋或日期')
+  input.props.onChangeText('2026.10')
+  assert.equal(find(render(), node => node.type === 'FlatList').props.data.length, 2)
+  input.props.onChangeText('2026.10.01')
+  assert.deepEqual(find(render(), node => node.type === 'FlatList').props.data.map(card => card.id), ['old-corrected'])
+  assert.deepEqual([trends, rankings], [1, 1])
 })
 
 async function weeklyHarness() {
@@ -549,7 +599,7 @@ async function weeklyHarness() {
     '../components/ui': { Button: 'Button' }, '../components/native-choice': { NativeChoice: 'NativeChoice' },
     '../components/achievement-building': { AchievementBuilding: 'AchievementBuilding' },
     '../core/landmarks': { ascentReference: () => ({ remainingM: 0 }), describeAscent: () => '相当高度' },
-    '../core/weekly-achievement': { buildWeeklyAchievement: () => week, weeklyDateRange: () => '本周', weeklyShareText: () => '本周成果' },
+    '../core/weekly-achievement': { isReadableWorkout: () => true, buildWeeklyAchievement: () => week, weeklyDateRange: () => '本周', weeklyShareText: () => '本周成果' },
     '../services/workout-storage': { listWorkouts: async () => [] }, '../services/preferences': { triggerHaptic: async () => {} },
     '../theme': { ...themeTokens, useTheme: () => themeTokens.getTheme(skin, dark ? 'dark' : 'light') },
   })

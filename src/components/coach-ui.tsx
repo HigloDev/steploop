@@ -7,7 +7,7 @@ import { Button } from './ui'
 import { isMotionRing, sport, typography, useTheme } from '../theme'
 import { getGlassSurfaceStyle, GlassBackdrop, useGlassDockInset } from './glass-material'
 import { CoachState, CoachWeighIn, localDate } from '../core/coach'
-import { syncCoachWorkouts } from '../services/coach-storage'
+import { getCoachState, syncCoachWorkouts } from '../services/coach-storage'
 import { listWorkouts } from '../services/workout-storage'
 
 export function CoachText({
@@ -145,8 +145,12 @@ export function CoachMessage({ error, loading, retry }: { error: string; loading
   )
 }
 
-export function useCoachData(navigation: { addListener: (event: 'focus', callback: () => void) => () => void }) {
+export function useCoachData(
+  navigation: { addListener: (event: 'focus', callback: () => void) => () => void; isFocused: () => boolean },
+  view: 'course' | 'records' | 'progress' = 'progress',
+) {
   const [state, setState] = useState<CoachState | null>(null)
+  const [workoutIds, setWorkoutIds] = useState<ReadonlySet<string>>(() => new Set())
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const generation = useRef(0)
@@ -155,9 +159,13 @@ export function useCoachData(navigation: { addListener: (event: 'focus', callbac
     setError('')
     setLoading(true)
     try {
-      const workouts = await listWorkouts()
-      const next = await syncCoachWorkouts(workouts)
+      // Course descriptions only need enrollment status. Records link to the
+      // same workout snapshot used for reconciliation, without a second read.
+      const workouts = view === 'course' ? undefined : await listWorkouts()
+      if (request !== generation.current) return null
+      const next = workouts ? await syncCoachWorkouts(workouts) : await getCoachState()
       if (request === generation.current) {
+        if (view === 'records' && workouts) setWorkoutIds(new Set(workouts.map(w => w.id)))
         setState(next)
         setLoading(false)
       }
@@ -169,9 +177,9 @@ export function useCoachData(navigation: { addListener: (event: 'focus', callbac
       }
       return null
     }
-  }, [])
+  }, [view])
   useEffect(() => {
-    void refresh()
+    if (navigation.isFocused()) void refresh()
     const unsubscribe = navigation.addListener('focus', () => {
       void refresh()
     })
@@ -180,14 +188,14 @@ export function useCoachData(navigation: { addListener: (event: 'focus', callbac
       unsubscribe()
     }
   }, [navigation, refresh])
-  return { state, setState, error, setError, loading, refresh }
+  return { state, setState, error, setError, loading, refresh, workoutIds }
 }
 
 export const effortText = { comfortable: '舒适', hard: '有些吃力', unwell: '身体不适' }
 export const displayDate = (date: string) => date.slice(5).replace('-', '月') + '日'
 export const minutesText = (n: number) => (Math.round(n * 10) / 10).toString()
 
-export function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; target?: number }) {
+export const WeightTrend = React.memo(function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; target?: number }) {
   const t = useTheme()
   const sorted = [...readings].sort((a, b) => a.date.localeCompare(b.date)).slice(-12)
   if (sorted.length < 2) {
@@ -211,7 +219,7 @@ export function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; ta
   return (
     <View
       accessible
-      accessibilityLabel={'体重曲线，' + sorted.length + '天记录，从' + values[0] + '到' + values[values.length - 1] + '公斤。'}
+      accessibilityLabel={'体重曲线，' + sorted.length + '天记录，从' + values[0] + '到' + values[values.length - 1] + '公斤。' + (target !== undefined ? '目标体重' + target + '公斤。' : '')}
       style={{ gap: 4 }}
     >
       <Svg width="100%" height={116} viewBox="0 0 320 112">
@@ -235,9 +243,11 @@ export function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; ta
             </SvgText>
           </>
         ) : null}
-        <SvgText x={chartRight + 6} y={18} fill={t.mutedStrong} fontSize={10}>
-          {`${maxVal.toFixed(1)} kg`}
-        </SvgText>
+        {target === undefined || y(target) >= 30 ? (
+          <SvgText x={chartRight + 6} y={18} fill={t.mutedStrong} fontSize={10}>
+            {`${maxVal.toFixed(1)} kg`}
+          </SvgText>
+        ) : null}
         <Path d={areaPath} fill="url(#coachWtArea)" />
         <Polyline
           points={polyPoints}
@@ -262,7 +272,7 @@ export function WeightTrend({ readings, target }: { readings: CoachWeighIn[]; ta
       <CoachText size="caption" tone="muted">仅连接实际称重记录{target ? '，虚线为目标体重' : ''}。</CoachText>
     </View>
   )
-}
+})
 
 export function todayKey() {
   return localDate(Date.now())
